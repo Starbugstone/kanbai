@@ -257,10 +257,17 @@ export class Room {
 
   /**
    * Plays `card` (null takes it back). An AI player gives `reason` with every card: which story
-   * points and why, in at most 2 sentences. A human gives none.
+   * points and why, in at most 2 sentences. A human gives none. With `round`, refused unless it is
+   * still the current round: a card chosen for a task the table has left lands nowhere.
    */
-  vote(token: string, card: Card | null, reason?: string): void {
+  vote(token: string, card: Card | null, reason?: string, round?: number): void {
     const player = this.player(token);
+    if (round !== undefined && round !== this.round) {
+      throw new RoomRefusal(
+        'round-changed',
+        'The table has moved on to another round: read the current task again.',
+      );
+    }
     if (this.phase === 'revealed') {
       throw new RoomRefusal('round-revealed', 'The cards are revealed: wait for the next round.');
     }

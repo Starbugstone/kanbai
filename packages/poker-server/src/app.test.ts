@@ -539,13 +539,34 @@ describe('poker app', () => {
       controller.abort();
     });
 
+    it('refuses a card chosen in a round the table has left', async () => {
+      const { room, send, host } = await setup();
+      const ai = await joinAi(send);
+      const round = room.snapshot().round;
+      await host('/api/host/task', { task: TASK });
+
+      const late = await send(
+        '/api/vote',
+        { card: '5', reason: REASON, round },
+        { 'x-poker-player': ai },
+      );
+      expect(late.status).toBe(409);
+      expect((await errorOf(late)).code).toBe('round-changed');
+      const current = await send(
+        '/api/vote',
+        { card: '5', reason: REASON, round: room.snapshot().round },
+        { 'x-poker-player': ai },
+      );
+      expect(current.status).toBe(204);
+    });
+
     it('serves the details of the current task to a client without a stream', async () => {
       const { app, room, host } = await setup();
       expect(await (await app.request(`${POKER}/api/details`)).json()).toBeNull();
       await host('/api/host/task', { task: TASK });
       await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
 
-      const details = (await (await app.request(`${POKER}/api/details`)).json());
+      const details = await (await app.request(`${POKER}/api/details`)).json();
       expect(details).toMatchObject({
         ref: 'acme/api#1',
         details: { description: 'Context.', definitionOfDone: '- [ ] It exports' },

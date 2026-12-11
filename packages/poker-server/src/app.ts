@@ -251,6 +251,8 @@ export function createPokerApp(options: PokerAppOptions) {
             .string()
             .max(MAX_REASON_LENGTH * 10)
             .optional(),
+          /** The round the card was chosen in: refused once the table has moved on. */
+          round: z.number().int().positive().optional(),
         }),
         (result, c) => {
           if (result.success) return;
@@ -266,8 +268,8 @@ export function createPokerApp(options: PokerAppOptions) {
         },
       ),
       (c) => {
-        const { card, reason } = c.req.valid('json');
-        room.vote(playerToken(c), card, reason);
+        const { card, reason, round } = c.req.valid('json');
+        room.vote(playerToken(c), card, reason, round);
         return c.body(null, 204);
       },
     )
