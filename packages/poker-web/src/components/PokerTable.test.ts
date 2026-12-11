@@ -29,11 +29,15 @@ const ROOM: RoomSnapshot = {
   timerEndsAt: null,
 };
 
-function mountTable(options: { isHost: boolean; playerId: string | null }) {
+function mountTable(options: {
+  isHost: boolean;
+  playerId: string | null;
+  snapshot?: RoomSnapshot;
+}) {
   const host = vi.fn(() => Promise.resolve());
   const react = vi.fn(() => Promise.resolve());
   const room = {
-    snapshot: ref(ROOM),
+    snapshot: ref(options.snapshot ?? ROOM),
     playerId: ref(options.playerId),
     isHost: computed(() => options.isHost),
     onReaction: () => () => undefined,
@@ -112,5 +116,26 @@ describe('PokerTable seat menu', () => {
     await flushPromises();
 
     expect(react).toHaveBeenCalledWith('p-ada', 'tomato');
+  });
+});
+
+describe('PokerTable timer', () => {
+  it('shows a running timer to everyone as a named countdown', () => {
+    const endsAt = new Date(Date.now() + 30_000).toISOString();
+    const { table } = mountTable({
+      isHost: false,
+      playerId: 'p-bob',
+      snapshot: { ...ROOM, timerEndsAt: endsAt },
+    });
+
+    expect(table.get('[role="timer"]').attributes('aria-label')).toBe(
+      'Cards turn over in 30 seconds',
+    );
+  });
+
+  it('shows no countdown without a timer', () => {
+    const { table } = mountTable({ isHost: false, playerId: 'p-bob' });
+
+    expect(table.find('[role="timer"]').exists()).toBe(false);
   });
 });

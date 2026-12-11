@@ -294,7 +294,12 @@ async function decide(points: number) {
         </Transition>
 
         <template v-if="!flipped">
-          <div v-if="timerLeft !== null" class="relative h-14 w-14">
+          <div
+            v-if="timerLeft !== null"
+            role="timer"
+            :aria-label="`Cards turn over in ${String(timerLeft)} seconds`"
+            class="relative h-14 w-14"
+          >
             <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90">
               <circle
                 cx="18"
