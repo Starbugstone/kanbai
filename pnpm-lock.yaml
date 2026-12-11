@@ -264,6 +264,9 @@ importers:
       '@kanbai/forges':
         specifier: workspace:*
         version: link:../forges
+      '@kanbai/poker-server':
+        specifier: workspace:*
+        version: link:../poker-server
       '@kanbai/server':
         specifier: workspace:*
         version: link:../server

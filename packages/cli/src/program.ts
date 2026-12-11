@@ -3,6 +3,7 @@ import { readAgentGuide } from './agent-guide.js';
 import { createCommandContext, type CliRuntime, type JsonOption } from './command-context.js';
 import { EXIT_CODES, UsageError, describeFailure, type ExitCode } from './errors.js';
 import type { CliErrorOutput, HelpOutput, ServeOutput } from './output.js';
+import { registerPokerCommands } from './poker-commands.js';
 import { registerRepoCommands, registerTeamCommand } from './repo-commands.js';
 import { DEFAULT_PORT, parsePort, serve } from './serve.js';
 import { createServicesFromEnv } from './services.js';
@@ -31,7 +32,8 @@ unexpected error.
 AI agents: kanbai help agents prints the workflow to follow (the agent guide).
 
 Environment: KANBAI_CONFIG (configuration file), KANBAI_TOKEN_<HOST> (token override),
-KANBAI_FORGE=fake with KANBAI_FAKE_SEED=<file> (in-memory fake forge, for tests and demos).
+KANBAI_FORGE=fake with KANBAI_FAKE_SEED=<file> (in-memory fake forge, for tests and demos),
+KANBAI_POKER_URL (the scrum poker room of kanbai poker, and the link kanbai serve shows).
 `;
 
 /**
@@ -157,6 +159,7 @@ function scanCommandLine(program: Command, argv: readonly string[]): CommandLine
   registerTaskReadCommands(program, context);
   registerTaskCommands(program, context);
   registerSprintCommands(program, context);
+  registerPokerCommands(program, context);
 
   // --- Web UI ---------------------------------------------------------------------------------
 

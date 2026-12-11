@@ -12,12 +12,13 @@ import {
   type Throwable,
 } from '@kanbai/poker-server/protocol';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { AI_WAIT_MS, aiHoldingTheRound } from '../aiWait.js';
 import { preloadArt } from '../art/index.js';
 import { cardLabel, pointsLabel } from '../cards.js';
 import { confetti, floatEmote, throwItem } from '../effects.js';
 import { useRoom } from '../room.js';
 import { sounds } from '../sounds.js';
-import { toast } from '../toasts.js';
+import { actionToast, dismissToast, toast } from '../toasts.js';
 import ArtImage from './ArtImage.vue';
 import PlayerAvatar from './PlayerAvatar.vue';
 import PlayingCard from './PlayingCard.vue';
@@ -207,7 +208,49 @@ const stopEmotes = room.onEmote((emote) => {
   void floatEmote(emote.emoji, seatOf(emote.from));
 });
 onMounted(() => preloadArt(['throwables', 'emotes', 'misc']));
+// The facilitator is offered to remove the AI seats the round has waited on alone for a while:
+// an agent that stopped would otherwise hold the reveal.
+const aiWaitKey = (id: string) => `ai-wait-${id}`;
+let aiWaitShown: string[] = [];
+let aiWaitTimer: ReturnType<typeof setTimeout> | null = null;
+function clearAiWait() {
+  if (aiWaitTimer !== null) clearTimeout(aiWaitTimer);
+  aiWaitTimer = null;
+  aiWaitShown.forEach((id) => dismissToast(aiWaitKey(id)));
+  aiWaitShown = [];
+}
+watch(
+  () =>
+    room.isHost.value
+      ? aiHoldingTheRound(snapshot.value)
+          .map((player) => player.id)
+          .join(' ')
+      : '',
+  (ids) => {
+    clearAiWait();
+    if (ids === '') return;
+    aiWaitTimer = setTimeout(() => {
+      aiWaitTimer = null;
+      for (const player of aiHoldingTheRound(snapshot.value)) {
+        aiWaitShown.push(player.id);
+        actionToast(aiWaitKey(player.id), `Everyone voted but ${player.name} (AI).`, {
+          label: `Remove ${player.name}`,
+          run: () => void removeAi(player),
+        });
+      }
+    }, AI_WAIT_MS);
+  },
+  { immediate: true },
+);
+
+async function removeAi(player: PlayerView) {
+  if ((await room.host('POST', 'kick', { playerId: player.id })) !== null) {
+    toast(`${player.name} left the table.`);
+  }
+}
+
 onBeforeUnmount(() => {
+  clearAiWait();
   stopReactions();
   stopEmotes();
   wide.removeEventListener('change', resize);
@@ -474,6 +517,12 @@ async function decide(points: number) {
       >
         <span class="relative block" :class="bouncing.has(seat.player.id) ? 'bounce' : ''">
           <PlayerAvatar :avatar="seat.player.avatar" :size="seatSize" :mine="isMe(seat.player)" />
+          <span
+            v-if="seat.player.ai"
+            class="ai-badge absolute -top-1 -left-2 shadow-sm"
+            title="An AI agent: it explains its card once the cards are revealed"
+            >AI</span
+          >
           <span
             v-if="leaders.has(seat.player.id)"
             class="crown absolute -top-4 left-1/2 -ml-[11px]"

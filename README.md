@@ -132,6 +132,12 @@ branch, open a pull or merge request that closes the issue. The
 folder (`~/.claude/skills/` for Claude Code, `~/.agents/skills/` or a repository's
 `.agents/skills/` for agents that read that folder).
 
+An agent can also take part in a refinement: the [`kanbai-poker` skill](skills/kanbai-poker/SKILL.md)
+(`npx skills add Rezouce/kanbai --skill kanbai-poker`) seats it at the team's scrum poker room as an
+AI player, with `kanbai poker join --ai`. It reads each task the facilitator puts on the table and
+votes with `kanbai poker vote <card> --reason "…"`: which story points and why, in at most 2
+sentences, hidden until the cards are revealed.
+
 ## Documentation
 
 - [Agent guide](docs/agent-guide.md): the task workflow for AI agents.

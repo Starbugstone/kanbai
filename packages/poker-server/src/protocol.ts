@@ -88,6 +88,49 @@ export const MAX_NAME_LENGTH = 24;
 /** The most tasks one request may queue. */
 export const MAX_QUEUED_AT_ONCE = 200;
 
+/** An AI player's explanation of its card: at most this many sentences and characters. */
+export const MAX_REASON_SENTENCES = 2;
+export const MAX_REASON_LENGTH = 400;
+
+/**
+ * What is wrong with an AI player's explanation, or null when it is one or two sentences of at
+ * most `MAX_REASON_LENGTH` characters. A sentence ends with `.`, `!`, `?` or `…` followed by a
+ * space or the end: `0.5` or `v1.2` end nothing.
+ */
+export function reasonProblem(reason: string): string | null {
+  const text = normalizeReason(reason);
+  if (text === '') {
+    return 'Explain the card: which story points and why, in at most 2 sentences.';
+  }
+  if (text.length > MAX_REASON_LENGTH) {
+    return `Keep the explanation to ${String(MAX_REASON_LENGTH)} characters at most (it has ${String(text.length)}).`;
+  }
+  const sentences = splitSentences(text);
+  if (sentences.length > MAX_REASON_SENTENCES) {
+    const ends = sentences.map((sentence) => `"${sentenceEnd(sentence)}"`).join(', ');
+    return (
+      `Keep the explanation to ${String(MAX_REASON_SENTENCES)} sentences at most: it has ${String(sentences.length)}, ending at ${ends}. ` +
+      'A sentence ends at ".", "!", "?" or "…" followed by a space, so an abbreviation such as "e.g." ends one too: write it out or rephrase.'
+    );
+  }
+  return null;
+}
+
+/** The explanation as stored: whitespace runs, line breaks included, become one space. */
+export function normalizeReason(reason: string): string {
+  return reason.replace(/\s+/g, ' ').trim();
+}
+
+/** The sentences of a normalized explanation: each ends at `.`, `!`, `?` or `…` and a space. */
+function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?\u2026])\s+/).filter((sentence) => sentence !== '');
+}
+
+/** The last words of a sentence, enough to see where it was cut. */
+function sentenceEnd(sentence: string): string {
+  return sentence.length <= 24 ? sentence : `…${sentence.slice(-24).trimStart()}`;
+}
+
 export function cardPoints(card: Card): number | null {
   if (card === '?' || card === 'coffee') return null;
   return Number(card);
@@ -119,6 +162,13 @@ export interface PlayerView {
   readonly card: Card | null;
   /** Rounds where this player's card was the final decision. */
   readonly hits: number;
+  /** An AI agent, seated through the `kanbai poker` commands. */
+  readonly ai: boolean;
+  /**
+   * An AI player's explanation of its card (which story points and why, in at most 2 sentences),
+   * once revealed; null before, and always null for a human.
+   */
+  readonly reason: string | null;
 }
 
 export interface Decision {
@@ -183,7 +233,20 @@ export interface DetailsState {
 export interface JoinResponse {
   readonly token: string;
   readonly playerId: string;
+  /** When an AI seat's token stops working (ISO 8601): join again after it. Null for a human. */
+  readonly expiresAt: string | null;
 }
+
+/** `GET /api/seat`: who a player token seats. */
+export interface SeatResponse {
+  readonly playerId: string;
+  readonly name: string;
+  readonly ai: boolean;
+  readonly expiresAt: string | null;
+}
+
+/** How long an AI seat's token works, from its join: a session's length, then it joins again. */
+export const AI_SEAT_HOURS = 4;
 
 export interface ErrorBody {
   readonly error: { readonly code: string; readonly message: string };

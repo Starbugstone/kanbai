@@ -22,6 +22,11 @@ export interface CliRuntime {
   readonly serverServices?: () => Promise<Services>;
   /** `kanbai serve`: web app directory, browser, started server. */
   readonly serve?: ServeRuntime;
+  /** `kanbai poker …`: how the poker room is reached. Default: the global `fetch`. */
+  readonly fetch?: typeof fetch;
+  /** `kanbai poker wait`: pauses between two asks, and the clock of its timeout. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly now?: () => number;
 }
 
 export interface JsonOption {

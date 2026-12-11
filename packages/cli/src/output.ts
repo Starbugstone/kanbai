@@ -20,6 +20,14 @@ import type {
   TaskDetail,
   TimeReportResult,
 } from '@kanbai/core';
+import type {
+  Card,
+  Decision,
+  Phase,
+  RoomSnapshot,
+  TaskDetails,
+  TaskSummary,
+} from '@kanbai/poker-server/protocol';
 
 /*
  * JSON documents the commands print on stdout with `--json`. They are a contract for agents:
@@ -227,4 +235,85 @@ export interface HelpOutput {
   readonly topic: string | null;
   /** Markdown for `agents`, the `--help` text otherwise. */
   readonly text: string;
+}
+
+/** Your seat in a poker room, as `kanbai poker` commands report it. */
+export interface PokerSeatView {
+  readonly playerId: string;
+  readonly name: string;
+  /** Seated as an AI: each card needs `--reason`. */
+  readonly ai: boolean;
+  /** The room still knows the seat (false once the session was closed or you were removed). */
+  readonly seated: boolean;
+  readonly spectator: boolean;
+  /** You played a card this round. The room hides every card, yours included, until the reveal. */
+  readonly voted: boolean;
+  /** When an AI seat's token stops working (ISO 8601): join again after it. Null for a human. */
+  readonly expiresAt: string | null;
+}
+
+/** `kanbai poker state`. */
+export interface PokerStateOutput {
+  /** The room, as resolved from `--url` or `KANBAI_POKER_URL`. */
+  readonly url: string;
+  /** Cards and AI reasons stay null until the reveal. */
+  readonly room: RoomSnapshot;
+  /** Null when you hold no seat in this room. */
+  readonly you: PokerSeatView | null;
+}
+
+/** `kanbai poker task` and `kanbai poker wait`: what an estimate needs. */
+export interface PokerTaskOutput {
+  readonly url: string;
+  readonly phase: Phase;
+  /** Pass it to `kanbai poker vote --round`, so a late card is refused instead of landing on the next task. */
+  readonly round: number;
+  /** Null in a free round: nothing to estimate. */
+  readonly task: TaskSummary | null;
+  /** The issue: description, Definition of Done (Markdown), status, assignee. Null when it could not be read. */
+  readonly details: TaskDetails | null;
+  /** Why `details` is null although there is a task. */
+  readonly detailsError: string | null;
+  /** The cards you may play. `?` and `coffee` are not estimates. */
+  readonly cards: readonly Card[];
+  /** What an AI player's `--reason` must fit in. */
+  readonly reasonRules: { readonly maxSentences: number; readonly maxLength: number };
+  /** The estimates decided in this session, newest first: the team's scale. */
+  readonly decisions: readonly Decision[];
+  readonly you: PokerSeatView | null;
+  /** What to do next, as a command line when it is your turn to vote. */
+  readonly next: string;
+}
+
+/** `kanbai poker join`. */
+export interface PokerJoinOutput {
+  readonly url: string;
+  readonly you: PokerSeatView;
+  /** You already held a seat in this room: it was kept, nothing was joined. */
+  readonly alreadySeated: boolean;
+  /**
+   * The seat. KanbAI does not store it: give it to the next `kanbai poker` commands with
+   * `--token` or `KANBAI_POKER_TOKEN`. Anyone holding it plays from this seat.
+   */
+  readonly token: string;
+  /** When an AI seat's token stops working (ISO 8601). Null for a human. */
+  readonly expiresAt: string | null;
+}
+
+/** `kanbai poker vote`. */
+export interface PokerVoteOutput {
+  readonly url: string;
+  readonly card: Card;
+  /** As the room stores it, null for a human. */
+  readonly reason: string | null;
+  readonly round: number;
+  /** The task the card was played on, null in a free round. */
+  readonly task: TaskSummary | null;
+}
+
+/** `kanbai poker leave`. */
+export interface PokerLeaveOutput {
+  readonly url: string;
+  /** False when you held no seat in this room. */
+  readonly left: boolean;
 }

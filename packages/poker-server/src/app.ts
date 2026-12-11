@@ -12,12 +12,16 @@ import {
   DECK,
   EMOTES,
   MAX_QUEUED_AT_ONCE,
+  MAX_REASON_LENGTH,
+  MAX_REASON_SENTENCES,
   MAX_ROOM_NAME_LENGTH,
   PRIORITIES,
   THROWABLES,
   TIMER_SECONDS,
+  type DetailsState,
   type ErrorBody,
   type JoinResponse,
+  type SeatResponse,
   type TaskSummary,
 } from './protocol.js';
 import { RoomRefusal, type Room, type RoomEvent } from './room.js';
@@ -149,7 +153,13 @@ export function createPokerApp(options: PokerAppOptions) {
     .onError((error, c) => {
       if (error instanceof RoomRefusal) {
         const status =
-          error.code === 'unknown-player' ? 401 : error.code === 'slow-down' ? 429 : 409;
+          error.code === 'unknown-player' || error.code === 'seat-expired'
+            ? 401
+            : error.code === 'slow-down'
+              ? 429
+              : error.code === 'invalid-reason' || error.code === 'reason-not-allowed'
+                ? 400
+                : 409;
         return errorResponse(c, status, error.code, error.message);
       }
       if (error instanceof KanbaiError) {
@@ -163,13 +173,26 @@ export function createPokerApp(options: PokerAppOptions) {
       return errorResponse(c, 500, 'internal-error', 'Something went wrong.');
     })
     .get('/api/health', (c) => c.json({ ok: true }))
-    .get('/api/state', (c) => c.json(room.snapshot()))
+    .get('/api/state', (c) => {
+      room.seen(playerToken(c));
+      return c.json(room.snapshot());
+    })
+    // Who a player token seats: the `kanbai poker` commands hold the token, not the seat.
+    .get('/api/seat', (c) => c.json<SeatResponse>(room.seat(playerToken(c))))
+    // The issue of the current task, as the `details` event streams it: for clients without a
+    // stream, such as the `kanbai poker` commands.
+    .get('/api/details', (c) => {
+      room.seen(playerToken(c));
+      return c.json<DetailsState | null>(room.currentDetails());
+    })
     .post(
       '/api/join',
-      json(z.object({ name: nameSchema, avatar: avatarSchema.optional() })),
+      json(
+        z.object({ name: nameSchema, avatar: avatarSchema.optional(), ai: z.boolean().optional() }),
+      ),
       (c) => {
-        const { name, avatar } = c.req.valid('json');
-        return c.json<JoinResponse>(room.join(name, avatar));
+        const { name, avatar, ai } = c.req.valid('json');
+        return c.json<JoinResponse>(room.join(name, avatar, ai));
       },
     )
     .get('/api/events', (c) => {
@@ -219,10 +242,40 @@ export function createPokerApp(options: PokerAppOptions) {
         return c.body(null, 204);
       },
     )
-    .post('/api/vote', json(z.object({ card: z.enum(DECK).nullable() })), (c) => {
-      room.vote(playerToken(c), c.req.valid('json').card);
-      return c.body(null, 204);
-    })
+    .post(
+      '/api/vote',
+      zValidator(
+        'json',
+        z.object({
+          card: z.enum(DECK).nullable(),
+          // Checked by the room, which knows whether the player is an AI. The bound only keeps
+          // huge bodies out.
+          reason: z
+            .string()
+            .max(MAX_REASON_LENGTH * 10)
+            .optional(),
+          /** The round the card was chosen in: refused once the table has moved on. */
+          round: z.number().int().positive().optional(),
+        }),
+        (result, c) => {
+          if (result.success) return;
+          if (result.error.issues.some((issue) => issue.path[0] === 'reason')) {
+            return errorResponse(
+              c,
+              400,
+              'invalid-reason',
+              `Keep the explanation to ${String(MAX_REASON_LENGTH)} characters and ${String(MAX_REASON_SENTENCES)} sentences at most.`,
+            );
+          }
+          return errorResponse(c, 400, 'invalid-request', 'The request does not match.');
+        },
+      ),
+      (c) => {
+        const { card, reason, round } = c.req.valid('json');
+        room.vote(playerToken(c), card, reason, round);
+        return c.body(null, 204);
+      },
+    )
     .post(
       '/api/react',
       json(z.object({ to: z.string().max(20), emoji: z.enum(THROWABLES) })),
