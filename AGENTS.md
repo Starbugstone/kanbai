@@ -57,6 +57,9 @@ pnpm --filter @kanbai/core test           # one package only
 
 To give the user a link to the running app, follow the `run-app` skill
 ([`.agents/skills/run-app/SKILL.md`](.agents/skills/run-app/SKILL.md)).
+To prove a change in the running app (web journeys or CLI commands on the fake forge, with
+evidence), follow the `verify-kanbai` skill
+([`.agents/skills/verify-kanbai/SKILL.md`](.agents/skills/verify-kanbai/SKILL.md)).
 
 A task is done when `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` pass at the root.
 CI (`.github/workflows/ci.yml`) runs the same steps on Node 24, then `pnpm smoke`, and `pnpm e2e` in

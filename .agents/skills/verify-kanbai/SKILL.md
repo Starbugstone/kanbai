@@ -1,0 +1,181 @@
+---
+name: verify-kanbai
+description: Prove a KanbAI change works the way a user sees it. Launches a disposable built `kanbai serve` on the in-memory fake forge, drives the web UI with scripted Playwright journeys (backlog, task screen, Kanban, sprint start and close, reports, repositories, reviews) or runs `kanbai` CLI commands against the same seed, and keeps screenshots, ARIA snapshots, API logs and CLI transcripts as evidence. Use after a change to screens, routes, services or CLI commands, when asked to verify, check in the real app, or prove a journey.
+---
+
+# Verify KanbAI
+
+KanbAI is a web UI (`kanbai serve`, Vue app on a Hono API) and a CLI (`kanbai`, for humans and
+agents). Both read and write GitHub or GitLab issues. Verification runs the **built** app on the
+**fake forge**: an in-memory world seeded from JSON, where the current user is `alice`. Nothing
+reaches the network and nothing touches the user's configuration or real repositories.
+
+Everything goes through one helper, run from the repository root:
+
+```bash
+.agents/skills/verify-kanbai/scripts/verify-kanbai.js <launch|doctor|journey|cli|cleanup|list> [options]
+```
+
+Set `KANBAI_VERIFY_ROOT` to your scratch directory first (default: `<os tmpdir>/kanbai-verify`).
+Instances live in `$KANBAI_VERIFY_ROOT/runs/<run>/`, evidence in
+`$KANBAI_VERIFY_ROOT/evidence/<run>/`. Cleanup deletes the first and keeps the second.
+
+The feature map in [`features/README.md`](features/README.md) is the list of journeys to prove.
+Read it, pick the feature your change touches, and follow its recipe.
+
+## Launch
+
+1. Build this checkout. `kanbai serve` serves `packages/cli/dist`, so an unbuilt change is not
+   what you see. If `pnpm` is not on `PATH`, run `corepack enable` (or
+   `corepack enable --install-directory <dir>` and put `<dir>` first on `PATH`).
+
+   ```bash
+   pnpm install --frozen-lockfile
+   pnpm build
+   ```
+
+2. Start an instance. It picks a free port, writes the seed and a throwaway configuration file
+   into its run directory, and prints its state as JSON once `kanbai serve` listens:
+
+   ```bash
+   export KANBAI_VERIFY_ROOT=<scratch dir>
+   .agents/skills/verify-kanbai/scripts/verify-kanbai.js launch --run backlog-1
+   ```
+
+   - `--run <id>`: names the run (letters, digits, `.`, `_`, `-`). Default: a timestamp. Every
+     later command needs the same `--run` (or `KANBAI_VERIFY_RUN=<id>`).
+   - `--seed basic` (default): `packages/core/test/fixtures/basic-seed.json`, `acme/api` and
+     `acme/web` on github.com, Sprint 2 active.
+   - `--seed e2e:<NAME>`: a seed exported by `e2e/tests/seeds.ts` (`BACKLOG_SEED`,
+     `ACTIVE_SPRINT_SEED`, `FULL_SPRINT_SEED`, `TRACKED_SPRINT_SEED`, `REVIEWS_SEED`,
+     `ASSIGNED_SPRINT_SEED`, `CLOSED_SPRINTS_SEED`, `GITLAB_REVIEWS_SEED`). Node loads the
+     TypeScript file directly.
+   - `--seed <file.json>`: any `FakeForgeSeed` of `@kanbai/core`.
+   - `--follow a/b,c/d`: the followed repositories, on the seed's host. Default: every repository
+     of the seed. `--follow none` starts with nothing followed.
+
+   Ready means the command printed `"forge": "fake"` and a `url`. Launch fails, removes its run
+   directory and prints the server log when `kanbai serve` does not start within 20 s.
+
+3. Teardown is `cleanup` (below).
+
+## Doctor
+
+Run it after launch, and again whenever anything looks off. It only reads:
+
+```bash
+.agents/skills/verify-kanbai/scripts/verify-kanbai.js doctor --run backlog-1
+```
+
+It checks that the process started by this run is alive, `/api/health` answers `mode: fake`,
+`/api/me` answers `alice` for every followed host, `/backlog` serves the web app, no file under
+`packages/{core,forges,server,web,cli}/src` changed after the build, and `HEAD` is the commit
+the run launched on. Each run of it writes `doctor-NN.json` to the evidence directory. Exit 1
+means do not drive this instance: rebuild or launch a new run.
+
+## Drive
+
+### Web UI: journeys
+
+A journey is an ES module whose default export receives a Playwright page already pointed at
+the instance (`baseURL` set, Chromium, 1280×860, light theme, UTC):
+
+```bash
+.agents/skills/verify-kanbai/scripts/verify-kanbai.js journey --run backlog-1 \
+  .agents/skills/verify-kanbai/journeys/backlog-create-task.js        # --headed to watch
+```
+
+```js
+export default async function ({ page, expect, step, note, unique, readConfig, url, state }) {
+  await page.goto('/backlog');
+  await expect(page.getByTestId('backlog-row').first()).toBeVisible();
+  await step('backlog'); // screenshot + ARIA snapshot, numbered
+}
+```
+
+- `expect`: Playwright's `expect`, with auto-retrying locator assertions. A failed assertion
+  fails the journey (exit 1) and captures a `failure` step.
+- `step(label)`: full-page screenshot and ARIA snapshot of the current state.
+- `note(key, value)`: a value for `result.json` (a created task's reference, for example).
+- `unique(text)`: appends a run-unique suffix, so a title cannot collide with an earlier run.
+- `readConfig()`: the run's configuration file, to prove a Repositories change was saved.
+
+The shipped journeys are in `journeys/`, one per feature of the map. To prove something new,
+copy the closest one into your scratch directory as a `.mjs` file and change it. Use the
+`data-testid` attributes of `packages/web/src` and the selectors of `e2e/tests/*.spec.ts`: they
+are the stable handles. Rows and cards carry `data-ref="acme/api#2"`, Kanban columns `data-status`, saved
+fields a `*-status` element with `data-state="saved"`. Task screen URLs encode the `#`:
+`/tasks/acme/api%232`.
+
+The runner aborts every request that does not go to the instance (the seeds' avatar URLs, the
+forge links) and lists them in `blockedExternal`. You can also open the instance URL in the
+host's browser to look around; the journey runner's evidence remains the proof.
+
+### CLI
+
+Run `kanbai` against the run's seed and configuration file:
+
+```bash
+.agents/skills/verify-kanbai/scripts/verify-kanbai.js cli --run backlog-1 -- list --json
+```
+
+It prints the command's stdout and stderr, exits with its exit code, and writes the argv, exit
+code, stdout and stderr to `cli-NN.json`. Commands, JSON shapes and exit codes: `docs/cli.md`.
+
+**Each CLI command loads the seed again and forgets its writes when it exits.** The server
+started by `launch` has its own in-memory forge and never sees CLI writes. So prove a CLI write
+from that command's own `--json` output, and never chain a write and a read across two
+commands. Only the configuration file (`repo add`, `repo remove`, `repo rename`, `team`)
+persists between commands.
+
+## Evidence
+
+Each journey writes `journey-<name>-NN/` in the evidence directory: `NN-<label>.png`,
+`NN-<label>.aria.yml` and `result.json` (`passed`, `error`, the steps, notes, console errors,
+every `/api` call with its status, `failedApiCalls`, `blockedExternal`, the seed and the
+commit). `launch.json`, `doctor-NN.json` and `cli-NN.json` sit beside them.
+
+Proof standards:
+
+- Drive the path a user takes: click the control, use the URL a user opens. The test-only
+  `/api/fake/...` routes simulate what _other_ users do on the forge; they never prove a KanbAI
+  feature.
+- Capture the action and the resulting state, not only the last screen.
+- Read a write back: reload the page or open a second screen (the backlog after a task edit,
+  the report after closing). For Repositories, also read the configuration file.
+- Check `result.json`: `consoleErrors` and `failedApiCalls` must be empty or expected (the
+  feature file says which).
+- A journey that cannot run because the seed lacks a precondition is a failure to report, with
+  the reason. Never weaken an assertion to make it pass.
+- Report each journey as passed, failed or not run, with the evidence path.
+
+## Cleanup
+
+```bash
+.agents/skills/verify-kanbai/scripts/verify-kanbai.js cleanup --run backlog-1
+```
+
+It stops the process group of the pid this run started (never by name), checks the port stopped
+answering, deletes `runs/<run>/` and prints the evidence directory it kept. Run it after every
+run, failed ones included. `list` shows the runs still on disk and whether their process is
+alive.
+
+## Isolation
+
+Runs are independent: own port, own seed, own configuration file. Several can run side by side.
+
+- The fake forge keeps every write until the server stops. A mutating journey expects the
+  seed's state: launch a fresh run for each one. Read-only journeys can share a run.
+- Never drive a server you did not launch (port 4242, `pnpm dev`, another session's run): it may
+  be on the real forges with the user's tokens.
+- The build directory is shared. Do not run `pnpm build` while a run is driving: the live
+  server would serve the new assets in place of the ones its pages loaded. Rebuild, then launch
+  a new run.
+
+## Not covered
+
+- The real forges. Writes would land on real repositories; use the `run-app` skill to show the
+  user the real app instead.
+- The scrum poker packages (`packages/poker-server`, `packages/poker-web`), not yet in the map.
+- GitLab uploads, time tracking and the team setting have e2e specs (`e2e/tests/`) but no
+  journey here yet. Their seeds (`TRACKED_SPRINT_SEED`, GitLab seeds) launch with `--seed`.
