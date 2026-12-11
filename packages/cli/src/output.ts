@@ -248,6 +248,8 @@ export interface PokerSeatView {
   readonly spectator: boolean;
   /** You played a card this round. The room hides every card, yours included, until the reveal. */
   readonly voted: boolean;
+  /** When an AI seat's token stops working (ISO 8601): join again after it. Null for a human. */
+  readonly expiresAt: string | null;
 }
 
 /** `kanbai poker state`. */
@@ -289,8 +291,13 @@ export interface PokerJoinOutput {
   readonly you: PokerSeatView;
   /** You already held a seat in this room: it was kept, nothing was joined. */
   readonly alreadySeated: boolean;
-  /** The file the seat (its token) is saved in, for the next `kanbai poker` commands. */
-  readonly seatsFile: string;
+  /**
+   * The seat. KanbAI does not store it: give it to the next `kanbai poker` commands with
+   * `--token` or `KANBAI_POKER_TOKEN`. Anyone holding it plays from this seat.
+   */
+  readonly token: string;
+  /** When an AI seat's token stops working (ISO 8601). Null for a human. */
+  readonly expiresAt: string | null;
 }
 
 /** `kanbai poker vote`. */

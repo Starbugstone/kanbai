@@ -44,7 +44,11 @@ const SEED: FakeForgeSeed = {
 
 /** `beforeWrite` runs while the poker server waits on a KanbAI write. */
 async function setup(
-  options: { beforeWrite?: (room: Room) => void; disconnectGraceMs?: number } = {},
+  options: {
+    beforeWrite?: (room: Room) => void;
+    disconnectGraceMs?: number;
+    now?: () => number;
+  } = {},
 ) {
   let config: UserConfig = {
     version: 1,
@@ -70,9 +74,12 @@ async function setup(
       return Promise.resolve(kanbaiApp.request(input, init));
     },
   });
-  const room = new Room(
-    options.disconnectGraceMs === undefined ? {} : { disconnectGraceMs: options.disconnectGraceMs },
-  );
+  const room = new Room({
+    ...(options.disconnectGraceMs === undefined
+      ? {}
+      : { disconnectGraceMs: options.disconnectGraceMs }),
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
   room.open('Refinement');
   const app = createPokerApp({ room, kanbai, hostKey: HOST_KEY });
 
@@ -446,6 +453,53 @@ describe('poker app', () => {
       ((await (await send('/api/join', { name: 'Claude', ai: true })).json()) as JoinResponse)
         .token;
 
+    it('gives an AI seat a token that works for 4 hours, and tells who it seats', async () => {
+      let clock = Date.parse('2026-12-11T09:00:00Z');
+      const { app, send, room } = await setup({ now: () => clock });
+      const joined = (await (
+        await send('/api/join', { name: 'Claude', ai: true })
+      ).json()) as JoinResponse;
+      expect(joined.expiresAt).toBe('2026-12-11T13:00:00.000Z');
+      const human = (await (await send('/api/join', { name: 'Ada' })).json()) as JoinResponse;
+      expect(human.expiresAt).toBeNull();
+
+      const seat = (token: string) =>
+        Promise.resolve(app.request(`${POKER}/api/seat`, { headers: { 'x-poker-player': token } }));
+      expect(await (await seat(joined.token)).json()).toEqual({
+        playerId: joined.playerId,
+        name: 'Claude',
+        ai: true,
+        expiresAt: '2026-12-11T13:00:00.000Z',
+      });
+
+      clock = Date.parse('2026-12-11T13:00:00Z');
+      const expired = await seat(joined.token);
+      expect(expired.status).toBe(401);
+      expect((await errorOf(expired)).code).toBe('seat-expired');
+      expect(room.snapshot().players.map((player) => player.name)).toEqual(['Ada']);
+      expect((await seat(joined.token)).status).toBe(401);
+      expect((await errorOf(await seat('nope'))).code).toBe('unknown-player');
+    });
+
+    it('removes an expired AI seat at the next sweep, so the round stops waiting for it', async () => {
+      let clock = Date.parse('2026-12-11T09:00:00Z');
+      const { send, room, join } = await setup({ now: () => clock });
+      await joinAi(send);
+      const ada = await join('Ada');
+      const bob = await join('Bob');
+      room.connect(ada);
+      room.connect(bob);
+      await send('/api/vote', { card: '3' }, { 'x-poker-player': ada });
+      await send('/api/vote', { card: '5' }, { 'x-poker-player': bob });
+      expect(room.snapshot()).toMatchObject({ phase: 'voting', players: { length: 3 } });
+
+      clock += 4 * 3_600_000;
+      room.prune(3 * 60_000);
+
+      expect(room.snapshot().players.map((player) => player.name)).toEqual(['Ada', 'Bob']);
+      expect(room.snapshot().phase).toBe('revealed');
+    });
+
     it('keeps the card and its explanation hidden until the reveal, then shows both', async () => {
       const { app, send, host, join } = await setup();
       const ai = await joinAi(send);
@@ -494,10 +548,9 @@ describe('poker app', () => {
         message: 'Explain the card: which story points and why, in at most 2 sentences.',
       });
       const three = await vote({ card: '5', reason: 'I chose 5. It is small. Tests exist.' });
-      expect(await errorOf(three)).toMatchObject({
-        code: 'invalid-reason',
-        message: 'Keep the explanation to 2 sentences at most (it has 3).',
-      });
+      const threeError = await errorOf(three);
+      expect(threeError.code).toBe('invalid-reason');
+      expect(threeError.message).toMatch(/^Keep the explanation to 2 sentences at most: it has 3,/);
       const long = await vote({ card: '5', reason: 'a'.repeat(5000) });
       expect(long.status).toBe(400);
       expect((await errorOf(long)).code).toBe('invalid-reason');

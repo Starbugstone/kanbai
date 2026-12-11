@@ -94,7 +94,7 @@ same time keep each other's changes. A lock whose process no longer runs, or old
 seconds, is removed; an update that cannot take the lock in 15 seconds fails with a message
 naming the lock file. The file itself is written atomically (temporary file, then rename).
 
-No other local state, except the seats of `kanbai poker join`: `poker-seats.json` next to the configuration file (mode 600), one player token of a poker room per room URL, so the next `kanbai poker` commands play from the same seat. A poker room lives in memory, so a seat dies with its session; the CLI forgets it once the room no longer knows it. No database. Forge tokens are never stored by KanbAI.
+No other local state. No database. Tokens are never stored by KanbAI (a poker seat's token is printed by `kanbai poker join` and handed back by the caller).
 
 A missing file is an empty list. Writes go to a temporary file next to it, then rename it over the file, creating the directory when needed. Implemented in `packages/core/src/config/user-config.ts`.
 

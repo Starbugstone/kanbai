@@ -21,6 +21,7 @@ import {
   type DetailsState,
   type ErrorBody,
   type JoinResponse,
+  type SeatResponse,
   type TaskSummary,
 } from './protocol.js';
 import { RoomRefusal, type Room, type RoomEvent } from './room.js';
@@ -152,7 +153,7 @@ export function createPokerApp(options: PokerAppOptions) {
     .onError((error, c) => {
       if (error instanceof RoomRefusal) {
         const status =
-          error.code === 'unknown-player'
+          error.code === 'unknown-player' || error.code === 'seat-expired'
             ? 401
             : error.code === 'slow-down'
               ? 429
@@ -176,6 +177,8 @@ export function createPokerApp(options: PokerAppOptions) {
       room.seen(playerToken(c));
       return c.json(room.snapshot());
     })
+    // Who a player token seats: the `kanbai poker` commands hold the token, not the seat.
+    .get('/api/seat', (c) => c.json<SeatResponse>(room.seat(playerToken(c))))
     // The issue of the current task, as the `details` event streams it: for clients without a
     // stream, such as the `kanbai poker` commands.
     .get('/api/details', (c) => {

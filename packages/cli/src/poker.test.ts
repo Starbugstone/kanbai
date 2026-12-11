@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -72,14 +72,20 @@ afterEach(async () => {
 });
 
 /** A poker room the CLI reaches through `fetch`, in memory: no network. */
-function setup(clock: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {}) {
-  const room = new Room();
+function setup(
+  clock: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+  roomOptions: ConstructorParameters<typeof Room>[0] = {},
+) {
+  const room = new Room(roomOptions);
   room.open('Refinement');
   const app = createPokerApp({ room, kanbai, hostKey: HOST_KEY });
   const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) =>
     Promise.resolve(app.request(input, init)),
   );
-  const env = { KANBAI_CONFIG: join(dir, 'config.json'), KANBAI_POKER_URL: `${POKER}/` };
+  const env: Record<string, string> = {
+    KANBAI_CONFIG: join(dir, 'config.json'),
+    KANBAI_POKER_URL: `${POKER}/`,
+  };
 
   async function kanbaiCli(...args: string[]) {
     let stdout = '';
@@ -116,22 +122,30 @@ function setup(clock: { now?: () => number; sleep?: (ms: number) => Promise<void
     await host('task', { task: TASK });
     await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
   }
-  return { room, app, fetchMock, kanbaiCli, json, failure, host, startTask };
+  /** `kanbai poker join`, then hands its token to the next commands as an agent would. */
+  async function sit(...args: string[]) {
+    const joined = await json<PokerJoinOutput>('poker', 'join', ...args);
+    env.KANBAI_POKER_TOKEN = joined.token;
+    return joined;
+  }
+  return { room, app, env, fetchMock, kanbaiCli, json, failure, host, startTask, sit };
 }
 
 describe('kanbai poker', () => {
   it('seats an AI that reads the task, votes with its reason, and keeps it hidden until the reveal', async () => {
-    const { room, app, json, host, startTask } = setup();
+    const { room, app, json, host, startTask, sit } = setup();
     const ada = room.join('Ada').token;
 
-    const joined = await json<PokerJoinOutput>('poker', 'join', '--name', 'Claude', '--ai');
+    const joined = await sit('--name', 'Claude', '--ai');
     expect(joined).toMatchObject({
       url: POKER,
       alreadySeated: false,
       you: { name: 'Claude', ai: true, seated: true, voted: false },
     });
-    expect((await stat(joined.seatsFile)).mode & 0o777).toBe(0o600);
-    expect(joined.seatsFile).toBe(join(dir, 'poker-seats.json'));
+    const hours = (Date.parse(joined.expiresAt ?? '') - Date.now()) / 3_600_000;
+    expect(hours).toBeGreaterThan(3.9);
+    expect(hours).toBeLessThanOrEqual(4);
+    expect(joined.you.expiresAt).toBe(joined.expiresAt);
 
     await startTask();
     const task = await json<PokerTaskOutput>('poker', 'task');
@@ -181,9 +195,9 @@ describe('kanbai poker', () => {
     ]);
   });
 
-  it('refuses an AI card without a reason of at most 2 sentences before asking the room', async () => {
-    const { json, failure, fetchMock, startTask } = setup();
-    await json('poker', 'join', '--name', 'Claude', '--ai');
+  it('refuses an AI card without a reason of at most 2 sentences, without sending it', async () => {
+    const { failure, fetchMock, startTask, sit } = setup();
+    await sit('--name', 'Claude', '--ai');
     await startTask();
     fetchMock.mockClear();
 
@@ -197,17 +211,21 @@ describe('kanbai poker', () => {
     });
     const three = await failure('poker', 'vote', '5', '--reason', 'I chose 5. It is small. Done.');
     expect(three.code).toBe(2);
-    expect(three.error.message).toBe('Keep the explanation to 2 sentences at most (it has 3).');
+    expect(three.error.message).toMatch(
+      /^Keep the explanation to 2 sentences at most: it has 3, ending at "I chose 5\.", "It is small\.", "Done\."\./,
+    );
     expect(await failure('poker', 'vote', '4', '--reason', REASON)).toMatchObject({
       code: 2,
       error: { code: 'invalid-card' },
     });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([input]) => urlOf(input).endsWith('/api/vote'))).toEqual(
+      [],
+    );
   });
 
   it('lets a human vote without a reason, and refuses one', async () => {
-    const { json, failure, startTask } = setup();
-    await json('poker', 'join', '--name', 'Ada', '--avatar', 'fox');
+    const { json, failure, startTask, sit } = setup();
+    await sit('--name', 'Ada', '--avatar', 'fox');
     await startTask();
 
     expect(await failure('poker', 'vote', '3', '--reason', REASON)).toMatchObject({
@@ -221,8 +239,8 @@ describe('kanbai poker', () => {
   });
 
   it('refuses with exit 1 a card chosen in a round the table has left', async () => {
-    const { json, failure, startTask, host } = setup();
-    await json('poker', 'join', '--name', 'Claude', '--ai');
+    const { json, failure, startTask, host, sit } = setup();
+    await sit('--name', 'Claude', '--ai');
     await startTask();
     const { round } = await json<PokerTaskOutput>('poker', 'task');
     await host('revote');
@@ -232,24 +250,60 @@ describe('kanbai poker', () => {
     ).toMatchObject({ code: 1, error: { code: 'round-changed' } });
   });
 
-  it('keeps the seat for the next commands, and forgets it once the room does', async () => {
-    const { room, json, failure } = setup();
-    const first = await json<PokerJoinOutput>('poker', 'join', '--name', 'Claude', '--ai');
+  it('reuses the seat of the token, stores nothing, and says when the room lost the seat', async () => {
+    const { room, json, failure, sit } = setup();
+    const first = await sit('--name', 'Claude', '--ai');
     const again = await json<PokerJoinOutput>('poker', 'join', '--name', 'Claude', '--ai');
-    expect(again).toMatchObject({ alreadySeated: true, you: { playerId: first.you.playerId } });
+    expect(again).toMatchObject({
+      alreadySeated: true,
+      token: first.token,
+      you: { playerId: first.you.playerId },
+    });
     expect(room.snapshot().players).toHaveLength(1);
+    expect(await readdir(dir)).toEqual([]);
 
     room.kick(first.you.playerId);
     expect(await failure('poker', 'vote', '5', '--reason', REASON)).toMatchObject({
       code: 1,
-      error: { code: 'not-seated' },
+      error: { code: 'not-seated', details: { reason: 'unknown-player' } },
     });
-    await expect(readFile(join(dir, 'poker-seats.json'), 'utf8')).rejects.toThrow();
+  });
+
+  it('refuses a token past its 4 hours, and a command that needs a seat without one', async () => {
+    let clock = Date.parse('2026-12-11T09:00:00Z');
+    const { env, failure, sit } = setup({}, { now: () => clock });
+    const joined = await sit('--name', 'Claude', '--ai');
+    expect(joined.expiresAt).toBe('2026-12-11T13:00:00.000Z');
+
+    clock = Date.parse('2026-12-11T13:00:01Z');
+    const expired = await failure('poker', 'vote', '5', '--reason', REASON);
+    expect(expired).toMatchObject({
+      code: 1,
+      error: { code: 'not-seated', details: { reason: 'seat-expired' } },
+    });
+    expect(expired.error.message).toContain('expired 4 hours after it joined');
+
+    delete env.KANBAI_POKER_TOKEN;
+    const none = await failure('poker', 'wait');
+    expect(none).toMatchObject({ code: 1, error: { code: 'not-seated' } });
+    expect(none.error.message).toContain('--token <token> or KANBAI_POKER_TOKEN');
+  });
+
+  it('takes the seat from --token too, and repeats it in the next command line', async () => {
+    const { env, json, startTask } = setup();
+    const joined = await json<PokerJoinOutput>('poker', 'join', '--name', 'Claude', '--ai');
+    expect(env.KANBAI_POKER_TOKEN).toBeUndefined();
+    await startTask();
+
+    const task = await json<PokerTaskOutput>('poker', 'task', '--token', joined.token);
+
+    expect(task.you).toMatchObject({ playerId: joined.you.playerId, ai: true });
+    expect(task.next).toContain(`--token ${joined.token}`);
   });
 
   it('waits until a task needs the card, then prints it like poker task', async () => {
-    const { json, room, fetchMock } = setup();
-    await json('poker', 'join', '--name', 'Claude', '--ai');
+    const { json, room, fetchMock, sit } = setup();
+    await sit('--name', 'Claude', '--ai');
     let asks = 0;
     const app = createPokerApp({ room, kanbai, hostKey: HOST_KEY });
     fetchMock.mockImplementation((input, init) => {
@@ -268,11 +322,11 @@ describe('kanbai poker', () => {
 
   it('gives up waiting after --timeout with exit 1', async () => {
     let clock = 0;
-    const { json, failure } = setup({
+    const { failure, sit } = setup({
       now: () => clock,
       sleep: (ms) => Promise.resolve(void (clock += ms)),
     });
-    await json('poker', 'join', '--name', 'Claude', '--ai');
+    await sit('--name', 'Claude', '--ai');
 
     expect(await failure('poker', 'wait', '--timeout', '5')).toMatchObject({
       code: 1,
@@ -281,9 +335,9 @@ describe('kanbai poker', () => {
     expect(clock).toBe(5_000);
   });
 
-  it('leaves the room and forgets the seat', async () => {
-    const { room, json } = setup();
-    await json('poker', 'join', '--name', 'Claude', '--ai');
+  it('leaves the room, after which the token seats nobody', async () => {
+    const { room, json, sit } = setup();
+    await sit('--name', 'Claude', '--ai');
 
     expect(await json<PokerLeaveOutput>('poker', 'leave')).toEqual({ url: POKER, left: true });
     expect(room.snapshot().players).toEqual([]);
@@ -316,8 +370,8 @@ describe('kanbai poker', () => {
   });
 
   it('prints the task for a human reader', async () => {
-    const { json, kanbaiCli, startTask } = setup();
-    await json('poker', 'join', '--name', 'Claude', '--ai');
+    const { kanbaiCli, startTask, sit } = setup();
+    await sit('--name', 'Claude', '--ai');
     await startTask();
 
     const { code, stdout } = await kanbaiCli('poker', 'task');

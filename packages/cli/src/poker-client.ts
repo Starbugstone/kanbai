@@ -1,11 +1,8 @@
-import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { resolveUserConfigPath } from '@kanbai/core';
 import {
   DECK,
   type DetailsState,
   type RoomSnapshot,
+  type SeatResponse,
   type TaskDetails,
   type TaskSummary,
 } from '@kanbai/poker-server/protocol';
@@ -79,30 +76,18 @@ const detailsStateSchema = z
   })
   .nullable() satisfies z.ZodType<DetailsState | null>;
 
-const joinSchema = z.object({ token: z.string().min(1), playerId: z.string().min(1) });
-const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
-
-/** A seat this user holds in a room: what `kanbai poker join` saved. */
-export interface PokerSeat {
-  readonly url: string;
-  readonly token: string;
-  readonly playerId: string;
-  readonly name: string;
-  readonly ai: boolean;
-}
-
-const seatsFileSchema = z.object({
-  version: z.literal(1),
-  seats: z.array(
-    z.object({
-      url: z.string(),
-      token: z.string(),
-      playerId: z.string(),
-      name: z.string(),
-      ai: z.boolean(),
-    }),
-  ),
+const joinSchema = z.object({
+  token: z.string().min(1),
+  playerId: z.string().min(1),
+  expiresAt: z.string().nullable(),
 });
+const seatSchema = z.object({
+  playerId: z.string(),
+  name: z.string(),
+  ai: z.boolean(),
+  expiresAt: z.string().nullable(),
+}) satisfies z.ZodType<SeatResponse>;
+const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
 /**
  * The room's address from `--url`, else `KANBAI_POKER_URL`: its origin and path, without the
@@ -133,69 +118,15 @@ export function resolvePokerUrl(
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
-/** The file of the seats the user holds: `poker-seats.json`, next to the configuration file. */
-export function seatsFilePath(env: Readonly<Record<string, string | undefined>>): string {
-  return path.join(path.dirname(resolveUserConfigPath({ env })), 'poker-seats.json');
-}
-
-async function readSeats(file: string): Promise<PokerSeat[]> {
-  let text: string;
-  try {
-    text = await readFile(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = null;
-  }
-  const seats = seatsFileSchema.safeParse(parsed);
-  if (!seats.success) {
-    throw new UsageError(
-      'invalid-poker-seats',
-      `${file} is not a valid poker seats file: delete it and join again.`,
-      { file },
-    );
-  }
-  return seats.data.seats;
-}
-
-async function writeSeats(file: string, seats: readonly PokerSeat[]): Promise<void> {
-  if (seats.length === 0) {
-    await rm(file, { force: true });
-    return;
-  }
-  await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-  // The token is the seat: readable by its owner only.
-  await writeFile(temporary, `${JSON.stringify({ version: 1, seats }, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  await rename(temporary, file);
-}
-
-export interface SeatStore {
-  readonly file: string;
-  get(url: string): Promise<PokerSeat | null>;
-  save(seat: PokerSeat): Promise<void>;
-  forget(url: string): Promise<void>;
-}
-
-export function createSeatStore(file: string): SeatStore {
-  return {
-    file,
-    get: async (url) => (await readSeats(file)).find((seat) => seat.url === url) ?? null,
-    save: async (seat) =>
-      writeSeats(file, [...(await readSeats(file)).filter((s) => s.url !== seat.url), seat]),
-    forget: async (url) => {
-      const seats = await readSeats(file);
-      const kept = seats.filter((seat) => seat.url !== url);
-      if (kept.length !== seats.length) await writeSeats(file, kept);
-    },
-  };
+/**
+ * The seat's token from `--token`, else `KANBAI_POKER_TOKEN`, or null. KanbAI stores no token:
+ * `kanbai poker join` prints it, and the caller hands it to the next commands.
+ */
+export function resolvePokerToken(
+  option: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  return option?.trim() || env.KANBAI_POKER_TOKEN?.trim() || null;
 }
 
 /** The HTTP calls of one room. */
@@ -203,6 +134,8 @@ export interface PokerClient {
   readonly url: string;
   state(token?: string): Promise<RoomSnapshot>;
   details(token?: string): Promise<DetailsState | null>;
+  /** Who `token` seats: refused with `unknown-player` or `seat-expired`. */
+  seat(token: string): Promise<SeatResponse>;
   join(body: { name: string; avatar?: string; ai: boolean }): Promise<z.infer<typeof joinSchema>>;
   vote(token: string, body: { card: string; reason?: string; round?: number }): Promise<void>;
   leave(token: string): Promise<void>;
@@ -269,6 +202,7 @@ export function createPokerClient(url: string, fetchFn: typeof fetch): PokerClie
     url,
     state: async (token) => parse(snapshotSchema, await call('/api/state', { token })),
     details: async (token) => parse(detailsStateSchema, await call('/api/details', { token })),
+    seat: async (token) => parse(seatSchema, await call('/api/seat', { token })),
     join: async (body) => parse(joinSchema, await call('/api/join', { method: 'POST', body })),
     vote: async (token, body) => {
       await call('/api/vote', { method: 'POST', token, body });

@@ -105,9 +105,13 @@ export function reasonProblem(reason: string): string | null {
   if (text.length > MAX_REASON_LENGTH) {
     return `Keep the explanation to ${String(MAX_REASON_LENGTH)} characters at most (it has ${String(text.length)}).`;
   }
-  const sentences = countSentences(text);
-  if (sentences > MAX_REASON_SENTENCES) {
-    return `Keep the explanation to ${String(MAX_REASON_SENTENCES)} sentences at most (it has ${String(sentences)}).`;
+  const sentences = splitSentences(text);
+  if (sentences.length > MAX_REASON_SENTENCES) {
+    const ends = sentences.map((sentence) => `"${sentenceEnd(sentence)}"`).join(', ');
+    return (
+      `Keep the explanation to ${String(MAX_REASON_SENTENCES)} sentences at most: it has ${String(sentences.length)}, ending at ${ends}. ` +
+      'A sentence ends at ".", "!", "?" or "…" followed by a space, so an abbreviation such as "e.g." ends one too: write it out or rephrase.'
+    );
   }
   return null;
 }
@@ -117,10 +121,14 @@ export function normalizeReason(reason: string): string {
   return reason.replace(/\s+/g, ' ').trim();
 }
 
-function countSentences(text: string): number {
-  const ends = text.match(/[.!?\u2026]+(?=\s|$)/g)?.length ?? 0;
-  const unterminated = /[.!?\u2026]$/.test(text) ? 0 : 1;
-  return ends + unterminated;
+/** The sentences of a normalized explanation: each ends at `.`, `!`, `?` or `…` and a space. */
+function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?\u2026])\s+/).filter((sentence) => sentence !== '');
+}
+
+/** The last words of a sentence, enough to see where it was cut. */
+function sentenceEnd(sentence: string): string {
+  return sentence.length <= 24 ? sentence : `…${sentence.slice(-24).trimStart()}`;
 }
 
 export function cardPoints(card: Card): number | null {
@@ -225,7 +233,20 @@ export interface DetailsState {
 export interface JoinResponse {
   readonly token: string;
   readonly playerId: string;
+  /** When an AI seat's token stops working (ISO 8601): join again after it. Null for a human. */
+  readonly expiresAt: string | null;
 }
+
+/** `GET /api/seat`: who a player token seats. */
+export interface SeatResponse {
+  readonly playerId: string;
+  readonly name: string;
+  readonly ai: boolean;
+  readonly expiresAt: string | null;
+}
+
+/** How long an AI seat's token works, from its join: a session's length, then it joins again. */
+export const AI_SEAT_HOURS = 4;
 
 export interface ErrorBody {
   readonly error: { readonly code: string; readonly message: string };
