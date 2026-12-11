@@ -29,6 +29,23 @@ export class UsageError extends Error {
   }
 }
 
+/**
+ * A failure with its own exit code, outside the services: the poker room that does not answer
+ * (exit 3), for example.
+ */
+export class CliError extends Error {
+  override readonly name = 'CliError';
+
+  constructor(
+    readonly exitCode: ExitCode,
+    readonly code: string,
+    message: string,
+    readonly details: unknown = null,
+  ) {
+    super(message);
+  }
+}
+
 /** Throws a service refusal, answered with exit code 1. */
 export function refuse(refusal: Refusal<string, unknown>): never {
   throw new RefusalError(refusal);
@@ -43,6 +60,9 @@ export interface CliFailure {
 export function describeFailure(error: unknown): CliFailure {
   if (error instanceof UsageError) {
     return failure(EXIT_CODES.usage, error.code, error.message, error.details);
+  }
+  if (error instanceof CliError) {
+    return failure(error.exitCode, error.code, error.message, error.details);
   }
   if (error instanceof CommanderError) {
     return failure(EXIT_CODES.usage, 'usage', error.message.replace(/^error: /, ''), null);

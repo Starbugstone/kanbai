@@ -146,6 +146,10 @@ describe.each([
     'skills/kanbai/SKILL.md',
     () => readFile(new URL('../../../skills/kanbai/SKILL.md', import.meta.url), 'utf8'),
   ],
+  [
+    'skills/kanbai-poker/SKILL.md',
+    () => readFile(new URL('../../../skills/kanbai-poker/SKILL.md', import.meta.url), 'utf8'),
+  ],
 ])('%s', (_, read) => {
   it('uses only commands and flags kanbai --help lists', async () => {
     const found = snippets(await read());
@@ -191,5 +195,30 @@ describe('skills/kanbai/SKILL.md', () => {
     expect(fields.name).toBe('kanbai');
     expect(typeof fields.description === 'string' && fields.description.trim() !== '').toBe(true);
     expect(snippets(markdown)).toContain('kanbai help agents');
+  });
+});
+
+describe('skills/kanbai-poker/SKILL.md', () => {
+  it('has the frontmatter agents load it by, and points them at kanbai help agents', async () => {
+    const markdown = await readFile(
+      new URL('../../../skills/kanbai-poker/SKILL.md', import.meta.url),
+      'utf8',
+    );
+    const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(markdown.replace(/\r\n/g, '\n'))?.[1];
+    const fields = parse(frontmatter ?? '') as { name?: unknown; description?: unknown };
+    expect(fields.name).toBe('kanbai-poker');
+    expect(typeof fields.description === 'string' && fields.description.trim() !== '').toBe(true);
+    expect(snippets(markdown)).toContain('kanbai help agents');
+  });
+});
+
+describe('docs/agent-guide.md scrum poker', () => {
+  it('shows every command an AI player runs at the table', async () => {
+    const used = new Set(
+      snippets(await readAgentGuide()).map((snippet) => parseSnippet(snippet, commands).command),
+    );
+    for (const command of ['poker join', 'poker wait', 'poker vote', 'poker leave']) {
+      expect(used, command).toContain(command);
+    }
   });
 });

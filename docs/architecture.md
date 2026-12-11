@@ -52,7 +52,7 @@ All UI text, generated forge content, code and docs are in **English**.
 | `packages/poker-server` | `@kanbai/poker-server` | Scrum poker room for the LAN (Hono, in memory, live updates by SSE). Reads the backlog and writes estimates through KanbAI's HTTP API; holds no forge token. Private.      |
 | `packages/poker-web`    | `@kanbai/poker-web`    | Vue app of the poker room, served by `poker-server`. Private.                                                                                                              |
 
-Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code. `poker-server` reaches KanbAI over HTTP only (its dev and test dependencies on `core`, `forges` and `server` start a KanbAI on the fake forge); `poker-web` imports only `@kanbai/poker-server/protocol`, which has no Node import.
+Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code. `poker-server` reaches KanbAI over HTTP only (its dev and test dependencies on `core`, `forges` and `server` start a KanbAI on the fake forge); `poker-web` imports only `@kanbai/poker-server/protocol`, which has no Node import. `cli` imports that module too (bundled like the other workspace packages, its tests start a room in memory) and reaches a poker room over HTTP only, for the `kanbai poker` commands.
 
 ## Reusing the legacy app
 
@@ -94,7 +94,7 @@ same time keep each other's changes. A lock whose process no longer runs, or old
 seconds, is removed; an update that cannot take the lock in 15 seconds fails with a message
 naming the lock file. The file itself is written atomically (temporary file, then rename).
 
-No other local state. No database. Tokens are never stored by KanbAI.
+No other local state, except the seats of `kanbai poker join`: `poker-seats.json` next to the configuration file (mode 600), one player token of a poker room per room URL, so the next `kanbai poker` commands play from the same seat. A poker room lives in memory, so a seat dies with its session; the CLI forgets it once the room no longer knows it. No database. Forge tokens are never stored by KanbAI.
 
 A missing file is an empty list. Writes go to a temporary file next to it, then rename it over the file, creating the directory when needed. Implemented in `packages/core/src/config/user-config.ts`.
 
