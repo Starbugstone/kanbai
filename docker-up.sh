@@ -8,7 +8,9 @@ cd "$(dirname "$0")"
 
 poker_port="${POKER_PORT:-4343}"
 poker_dir="${XDG_CONFIG_HOME:-$HOME/.config}/kanbai-poker"
-mkdir -p "$poker_dir" "$HOME/.config/kanbai"
+config_dir="${KANBAI_CONFIG_DIR:-$HOME/.config/kanbai}"
+mkdir -p "$poker_dir" "$config_dir"
+export KANBAI_CONFIG_DIR="$config_dir"
 
 # One KANBAI_TOKEN_<HOST> for github.com and each forge host followed in KanbAI's config. The override file lists only
 # the variable names: compose takes their values from this shell.

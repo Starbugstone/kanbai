@@ -1,5 +1,18 @@
+# Both services. init: tini as PID 1 forwards SIGTERM to node and reaps the relay of `kanbai`.
+x-hardening: &hardening
+  init: true
+  # Nothing writes outside the mounted configuration at run time.
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
 services:
   kanbai:
+    <<: *hardening
     build: .
     image: kanbai:local
     container_name: kanbai
@@ -9,20 +22,40 @@ services:
       - '${POKER_LAN_BIND:-0.0.0.0}:${POKER_PORT:-4343}:${POKER_PORT:-4343}'
     environment:
       KANBAI_PORT: ${KANBAI_PORT:-4242}
+      # `fake` runs on the in-memory fake forge, without tokens. The seed of `pnpm dev` is in the
+      # image: KANBAI_FAKE_SEED=/app/packages/core/test/fixtures/basic-seed.json. Point
+      # KANBAI_CONFIG_DIR at another folder for a demo, so it does not follow your real repositories.
+      KANBAI_FORGE: ${KANBAI_FORGE:-real}
+      KANBAI_FAKE_SEED: ${KANBAI_FAKE_SEED:-}
       # The facilitator link, in KanbAI's navigation. KanbAI listens on 127.0.0.1 only, so only this
       # machine sees it.
       KANBAI_POKER_URL: ${KANBAI_POKER_URL:-}
     volumes:
-      - ${HOME}/.config/kanbai:/home/node/.config/kanbai
+      - ${KANBAI_CONFIG_DIR:-${HOME}/.config/kanbai}:/home/node/.config/kanbai
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:' + process.env.KANBAI_PORT + '/api/health')
+          .then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     restart: unless-stopped
 
   # Scrum poker for the LAN. It reaches KanbAI on 127.0.0.1, which KanbAI requires, by sharing the
   # kanbai container's network; it holds no forge token itself.
   poker:
+    <<: *hardening
     image: kanbai:local
     pull_policy: never
     container_name: kanbai-poker
-    depends_on: [kanbai]
+    depends_on:
+      kanbai:
+        condition: service_healthy
     network_mode: service:kanbai
     entrypoint: ['node', '/app/packages/poker-server/dist/main.js']
     environment:
