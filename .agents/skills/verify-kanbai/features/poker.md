@@ -12,11 +12,13 @@ room from its side navigation when `KANBAI_POKER_URL` is set.
 - `poker-lobby` keeps a player's seat before the room opens; they sit down when it opens.
 - `poker-open` opens and names the room (facilitator); `End session` sends everyone back to the lobby.
 - `poker-tasks` lists KanbAI's backlog, queues tasks and puts one on the table (facilitator).
-- `poker-issue` shows the task's issue to everyone: title, labels, description, Definition of Done.
+- `poker-issue` shows the task's issue to everyone: title, labels, description, Definition of Done. The facilitator edits it (`Edit`, `Save to the issue`); KanbAI refuses the save when the issue changed since editing started.
 - `poker-vote` plays a card; the last vote reveals after a 3-2-1 (auto-reveal), or the facilitator reveals or starts a 30 or 60 s timer.
 - `poker-decide` writes the chosen points to the issue through KanbAI, then the next queued task arrives (facilitator).
 - `poker-fun` throws an item at a seat (the alarm clock nudges someone who has not voted) and floats an emote.
 - `poker-panels` Done (decisions of the session) and Scores tabs.
+- `poker-remove` the facilitator removes a player from the table (a seat's menu, `Remove`); the player is told and can sit down again.
+- `poker-docker` the Docker stack of `compose.yaml`: KanbAI on the loopback only, the room on the LAN.
 - `kanbai-poker-link` the `Scrum poker` entry in KanbAI's side navigation (opens a `kanbai-poker` tab).
 
 ## How to get to it (user POV)
@@ -49,6 +51,26 @@ not open yet`, `Save my seat`). Ada opens the room from `poker.hostUrl` (`Open t
 - **Expected API calls.** On the room: `POST /api/join` (200) per player, `POST /api/host/open`,
   `/api/host/queue`, `/api/react`, `/api/vote` (204), `POST /api/host/decide` (200),
   `POST /api/host/close` (204). `failedApiCalls` and `consoleErrors` are empty.
+- **The facilitator's tools.** On another fresh `--poker` run:
+  `vk journey --run poker-2 .agents/skills/verify-kanbai/journeys/poker-facilitator.js` (about a
+  minute: it waits for a 30 s timer). Ada queues `acme/web#4` `Write the contributing guide`;
+  Bob has no `Edit` button. Ada clicks `Edit`, changes the title, the priority to `high` and the
+  description, then `Save to the issue`: the toast reads `acme/web#4 updated`, Bob's Issue panel
+  shows the new title and description, and KanbAI's task screen has them with `field-priority`
+  `high`. Ada clicks `Edit` again; meanwhile the main page renames the issue in KanbAI
+  (`title-edit`). Her save is refused with `The title of acme/web#4 changed on the forge since you
+read it. …`, and the rename stays in KanbAI and, after `Cancel`, in the room. Bob votes 3, Ada
+  clicks `Reveal in 30 seconds`: Bob sees a `timer` (`Cards turn over in N seconds`), the cards
+  stay hidden after 20 s, then turn over by themselves (`Write 3 SP to acme/web#4` appears).
+  Ada opens Bob's seat and clicks `Remove`: one seat is left, Bob reads `The facilitator removed
+you from the table.` and is back at `Sit down`.
+  Expected: one failed call, the refused save (`POST /api/host/details` 422; the room answers 422
+  with KanbAI's code `content-changed` for any refusal of KanbAI), and its console error.
+- **The Docker stack.** `vk launch --run poker-docker --docker`, then `vk doctor --run
+poker-docker`: both containers up, the room on `lanIp` and KanbAI not. `poker-session.js`
+  drives it like a local run. On WSL with Docker Desktop, `lanIp` is the WSL address; the
+  Windows LAN address answers only from Windows (PowerShell `Invoke-WebRequest
+http://<wifi-ip>:<poker port>/api/health`), since WSL cannot reach it.
 
 ## Gotchas
 
@@ -64,5 +86,11 @@ not open yet`, `Save my seat`). Ada opens the room from `poker.hostUrl` (`Open t
 - Avatars and items are ids (`fox`, `tomato`), as in `packages/poker-server/src/protocol.ts`.
   An emoji saved by an older page falls back to a random avatar.
 - `blockedExternal` lists the seed's `avatars.example` URLs from KanbAI's screens: expected.
-- Not driven yet: editing the issue from the room (`POST /api/host/details`, refused when the
-  issue changed since editing started), the timer, kicking a player, the Docker stack.
+- The backlog panel shows only tasks without an estimate by default (`Without an estimate only`):
+  `acme/web#3` has 1 SP and is not listed.
+- The edit form's selects are named by their wrapping label: `getByLabel('Priority', { exact:
+true })` misses them (the options join the label text); use `getByRole('combobox', { name:
+'Priority' })`.
+- `Remove` and `End session` both ask in a native `window.confirm`.
+- `--docker` builds an image per run: launch it once and drive several read-only checks, or
+  launch fresh runs for mutating journeys and expect a short build from the cache.

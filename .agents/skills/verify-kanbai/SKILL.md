@@ -59,6 +59,14 @@ Read it, pick the feature your change touches, and follow its recipe.
      loopback port, talking to this instance. `kanbai serve` gets `KANBAI_POKER_URL`, so its side
      navigation links the room. The state gains `poker`: `url`, `hostKey` (random per run) and
      the room's `pid` and `log`.
+   - `--docker`: runs KanbAI and the poker room in the Docker stack of `compose.yaml` instead of
+     the local build, on the fake forge with the run's seed and configuration. It builds the image
+     from the checkout (minutes the first time) under names of the run's own: compose project,
+     containers `kanbai-verify-<run>-{kanbai,poker}` and image `kanbai-verify-<run>:latest`, so the
+     user's `kanbai` containers and `kanbai:local` image are left alone. `docker-up.sh` is not
+     used: it reads the real forge tokens. As in compose, KanbAI is published on the loopback and
+     the room on every interface. The state gains `docker` (project, containers, image, ports,
+     `lanIp`) and `poker` without pids. Not with `--poker`, which it includes.
 
    Ready means the command printed `"forge": "fake"` and a `url`. Launch fails, removes its run
    directory and prints the server log when `kanbai serve` (or the poker room) does not start
@@ -80,7 +88,10 @@ It checks that the process started by this run is alive, `/api/health` answers `
 the run launched on. With `--poker` it also checks that the room's process is alive, its
 `/api/health` answers, it accepts the run's host key, it serves its web app, KanbAI's
 `/api/health` returns its URL as `pokerUrl`, and no file under `packages/poker-{server,web}/src`
-changed after the poker build. Each run of it writes `doctor-NN.json` to the evidence directory. Exit 1
+changed after the poker build. With `--docker` it checks both containers are running (KanbAI
+healthy) and no source changed after the image was built, in place of the pids and build
+dates, then the LAN: from this machine's first non-loopback IPv4 address (`lanIp`) the room's
+`/api/health` answers and KanbAI's port does not. Each run of it writes `doctor-NN.json` to the evidence directory. Exit 1
 means do not drive this instance: rebuild or launch a new run.
 
 ## Drive
@@ -174,7 +185,8 @@ Proof standards:
 ```
 
 It stops the process groups of the pids this run started, the poker room first (never by name),
-checks each port stopped answering, deletes `runs/<run>/` and prints the evidence directory it kept. Run it after every
+checks each port stopped answering (with `--docker`: `docker compose down --rmi all` on the run's
+project, then checks no container of it and not its image are left), deletes `runs/<run>/` and prints the evidence directory it kept. Run it after every
 run, failed ones included. `list` shows the runs still on disk and whether their process is
 alive.
 
@@ -194,7 +206,8 @@ Runs are independent: own port, own seed, own configuration file. Several can ru
 
 - The real forges. Writes would land on real repositories; use the `run-app` skill to show the
   user the real app instead.
-- The poker room's Docker stack (`docker-up.sh`, `compose.yaml`) and its LAN access: `--poker`
-  binds the loopback only.
+- `docker-up.sh` itself (it reads the real tokens; `--docker` runs the same `compose.yaml`), and
+  a LAN player on another device: the doctor reaches the room on this machine's own LAN address,
+  not from a second machine, whose firewall may still refuse.
 - GitLab uploads, time tracking and the team setting have e2e specs (`e2e/tests/`) but no
   journey here yet. Their seeds (`TRACKED_SPRINT_SEED`, GitLab seeds) launch with `--seed`.

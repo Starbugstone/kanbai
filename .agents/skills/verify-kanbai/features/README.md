@@ -27,7 +27,8 @@ The other `e2e:` seeds are described next to their export in `e2e/tests/seeds.ts
 ## Driving conventions
 
 - Web journeys run with `vk journey --run <id> <file.js>`; the shipped ones are in `../journeys/`.
-- The poker room runs only in a run launched with `vk launch --run <id> --poker`.
+- The poker room runs only in a run launched with `vk launch --run <id> --poker`, or in Docker
+  with `--docker`.
 - CLI commands run with `vk cli --run <id> -- <kanbai args> --json`.
 - Locate elements by `data-testid` and the attributes the e2e specs use (`data-ref`,
   `data-status`, `data-state`), or by role and accessible name. Never by position or CSS class.

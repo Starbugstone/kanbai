@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Launch, check, drive and stop a disposable `kanbai serve` on the fake forge, keeping evidence.
 // With `launch --poker`, a scrum poker room runs next to it, writing estimates through it.
+// With `launch --docker`, both run in the Docker stack of compose.yaml instead, on the fake forge.
 // Usage: see ../SKILL.md. Every subcommand except `launch` needs --run <id> (or KANBAI_VERIFY_RUN).
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -17,7 +18,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -33,6 +34,8 @@ const POKER_MAIN = join(REPO_ROOT, 'packages/poker-server/dist/main.js');
 const POKER_WEB_INDEX = join(REPO_ROOT, 'packages/poker-web/dist/index.html');
 const POKER_SERVER_SRC = join(REPO_ROOT, 'packages/poker-server/src');
 const POKER_WEB_SRC = join(REPO_ROOT, 'packages/poker-web/src');
+const COMPOSE_FILE = join(REPO_ROOT, 'compose.yaml');
+const DOCKER_TIMEOUT_MS = 15 * 60_000;
 const ROOT = resolve(process.env.KANBAI_VERIFY_ROOT ?? join(tmpdir(), 'kanbai-verify'));
 const START_TIMEOUT_MS = 20_000;
 
@@ -201,17 +204,130 @@ function spawnDetached(args, env, log) {
   return child;
 }
 
+/** The first IPv4 address of this machine that is not the loopback: what a LAN player would type. */
+function lanAddress() {
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === 'IPv4' && !entry.internal) return entry.address;
+    }
+  }
+  return null;
+}
+
+/** Runs `docker compose` on the run's project: compose.yaml, then the run's override. */
+function compose(docker, args, log) {
+  const result = spawnSync(
+    'docker',
+    [
+      'compose',
+      '--project-name',
+      docker.project,
+      '--env-file',
+      docker.envFile,
+      '-f',
+      COMPOSE_FILE,
+      '-f',
+      docker.override,
+      ...args,
+    ],
+    { cwd: REPO_ROOT, encoding: 'utf8', timeout: DOCKER_TIMEOUT_MS },
+  );
+  if (log !== undefined) {
+    writeFileSync(log, `$ docker compose ${args.join(' ')}\n${result.stdout}${result.stderr}\n`, {
+      flag: 'a',
+    });
+  }
+  return result;
+}
+
+/**
+ * The Docker stack of compose.yaml on the fake forge, under names of its own: its own compose
+ * project, containers and image tag, so the user's `kanbai` containers and `kanbai:local` image
+ * are left alone. KanbAI publishes on the loopback, the poker room on every interface, as for
+ * `docker-up.sh` (not used: it reads the real forge tokens).
+ */
+async function launchDocker({ run, dirs, seedFile, repoPaths, forge, host }) {
+  if (spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status !== 0) {
+    fail('`docker compose` is not available');
+  }
+  const configDir = join(dirs.run, 'config');
+  const configFile = join(configDir, 'config.json');
+  writeJson(configFile, { version: 1, repos: repoPaths.map((path) => ({ forge, host, path })) });
+  const kanbaiPort = await freePort();
+  const pokerPort = await freePort();
+  const hostKey = randomBytes(12).toString('hex');
+  const lanIp = lanAddress();
+  const name = `kanbai-verify-${run.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
+  const docker = {
+    project: name,
+    image: `${name}:latest`,
+    containers: [`${name}-kanbai`, `${name}-poker`],
+    envFile: join(dirs.run, 'docker.env'),
+    override: join(dirs.run, 'compose.override.yaml'),
+    log: join(dirs.run, 'docker.log'),
+    lanIp,
+  };
+  const url = `http://127.0.0.1:${kanbaiPort}`;
+  const pokerUrl = `http://127.0.0.1:${pokerPort}`;
+  const env = {
+    KANBAI_PORT: kanbaiPort,
+    POKER_PORT: pokerPort,
+    KANBAI_FORGE: 'fake',
+    KANBAI_FAKE_SEED: '/seed/seed.json',
+    KANBAI_CONFIG_DIR: configDir,
+    KANBAI_POKER_URL: pokerUrl,
+    POKER_HOST_KEY: hostKey,
+    POKER_PUBLIC_URL: lanIp === null ? pokerUrl : `http://${lanIp}:${pokerPort}`,
+  };
+  writeFileSync(
+    docker.envFile,
+    Object.entries(env)
+      .map(([key, value]) => `${key}=${value}\n`)
+      .join(''),
+  );
+  const service = (container) =>
+    `    image: ${docker.image}\n    container_name: ${container}\n    restart: 'no'\n`;
+  writeFileSync(
+    docker.override,
+    `services:\n  kanbai:\n${service(docker.containers[0])}    volumes:\n` +
+      `      - ${JSON.stringify(`${seedFile}:/seed/seed.json:ro`)}\n` +
+      `  poker:\n${service(docker.containers[1])}`,
+  );
+
+  const builtAt = Date.now();
+  const up = compose(docker, ['up', '--detach', '--build', '--wait'], docker.log);
+  if (up.status !== 0) {
+    compose(docker, ['down', '--rmi', 'all', '--remove-orphans'], docker.log);
+    console.error(readFileSync(docker.log, 'utf8').slice(-4000));
+    rmSync(dirs.run, { recursive: true, force: true });
+    fail('the Docker stack did not start (log above)');
+  }
+  return {
+    pid: null,
+    url,
+    port: kanbaiPort,
+    forge: 'fake',
+    configFile,
+    log: docker.log,
+    poker: { pid: null, url: pokerUrl, hostKey, log: docker.log },
+    docker: { ...docker, ports: { kanbai: kanbaiPort, poker: pokerPort }, builtAt },
+  };
+}
+
 async function launch(args) {
   const seedSpec = option(args, '--seed');
   const followed = optionList(args, '--follow');
   const withPoker = args.includes('--poker');
   if (withPoker) args.splice(args.indexOf('--poker'), 1);
+  const withDocker = args.includes('--docker');
+  if (withDocker) args.splice(args.indexOf('--docker'), 1);
+  if (withPoker && withDocker) fail('--docker already runs the poker room: drop --poker');
   const run = checkRunId(
     option(args, '--run') ??
       `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`,
   );
   if (args.length > 0) fail(`unknown arguments: ${args.join(' ')}`);
-  if (!existsSync(BIN) || !existsSync(WEB_INDEX)) {
+  if (!withDocker && (!existsSync(BIN) || !existsSync(WEB_INDEX))) {
     fail('the build is missing: run `pnpm build` at the repository root first');
   }
   if (withPoker && (!existsSync(POKER_MAIN) || !existsSync(POKER_WEB_INDEX))) {
@@ -232,8 +348,22 @@ async function launch(args) {
         ? []
         : followed;
   const seedFile = join(dirs.run, 'seed.json');
-  const configFile = join(dirs.run, 'config.json');
   writeJson(seedFile, seed);
+  const common = {
+    run,
+    seed: seedName,
+    host,
+    followed: repoPaths,
+    seedFile,
+    evidence: dirs.evidence,
+    commit: git('rev-parse', '--short', 'HEAD'),
+    dirty: (git('status', '--porcelain') ?? '') !== '',
+  };
+  if (withDocker) {
+    const docker = await launchDocker({ run, dirs, seedFile, repoPaths, forge, host });
+    return saveLaunch(dirs, { ...common, ...docker, startedAt: new Date().toISOString() });
+  }
+  const configFile = join(dirs.run, 'config.json');
   writeJson(configFile, { version: 1, repos: repoPaths.map((path) => ({ forge, host, path })) });
 
   const pokerPort = withPoker ? await freePort() : null;
@@ -283,24 +413,20 @@ async function launch(args) {
     poker = { pid: pokerChild.pid, url: pokerUrl, hostKey, log: pokerLog };
   }
 
-  const state = {
-    run,
+  return saveLaunch(dirs, {
+    ...common,
     pid: child.pid,
     url: serveOutput.url,
     port: serveOutput.port,
     forge: serveOutput.forge,
-    seed: seedName,
-    host,
-    followed: repoPaths,
-    seedFile,
     configFile,
     log,
     poker,
-    evidence: dirs.evidence,
-    commit: git('rev-parse', '--short', 'HEAD'),
-    dirty: (git('status', '--porcelain') ?? '') !== '',
     startedAt: new Date().toISOString(),
-  };
+  });
+}
+
+function saveLaunch(dirs, state) {
   writeJson(dirs.state, state);
   writeJson(join(dirs.evidence, 'launch.json'), state);
   console.log(JSON.stringify(state, null, 2));
@@ -313,7 +439,8 @@ async function doctor(args) {
   const checks = [];
   const check = (name, ok, detail) => checks.push({ name, ok, detail });
 
-  check('process alive', alive(state.pid), `pid ${state.pid}`);
+  if (state.docker) checkContainers(state.docker, check);
+  else check('process alive', alive(state.pid), `pid ${state.pid}`);
   try {
     const health = await getJson(state.url, '/api/health');
     const mode = health.status === 200 ? JSON.parse(health.body).mode : undefined;
@@ -339,15 +466,19 @@ async function doctor(args) {
     check('reachable', false, String(error));
   }
   if (state.poker) await doctorPoker(state, check);
-  const built = statSync(BIN).mtimeMs;
-  const newest = newestSourceChange();
-  check(
-    'build fresh',
-    newest.mtimeMs <= built,
-    newest.mtimeMs <= built
-      ? `dist built ${new Date(built).toISOString()}`
-      : `${newest.file} changed after the build: run pnpm build, then launch a new run`,
-  );
+  if (state.docker) {
+    await checkLan(state, check);
+  } else {
+    const built = statSync(BIN).mtimeMs;
+    const newest = newestSourceChange();
+    check(
+      'build fresh',
+      newest.mtimeMs <= built,
+      newest.mtimeMs <= built
+        ? `dist built ${new Date(built).toISOString()}`
+        : `${newest.file} changed after the build: run pnpm build, then launch a new run`,
+    );
+  }
   const head = git('rev-parse', '--short', 'HEAD');
   check('same commit as launch', head === state.commit, `launch ${state.commit}, now ${head}`);
 
@@ -370,7 +501,7 @@ async function doctor(args) {
 
 async function doctorPoker(state, check) {
   const { poker } = state;
-  check('poker process alive', alive(poker.pid), `pid ${poker.pid}`);
+  if (!state.docker) check('poker process alive', alive(poker.pid), `pid ${poker.pid}`);
   try {
     const health = await getJson(poker.url, '/api/health');
     check('poker api health', health.status === 200, `${health.status} ${health.body}`);
@@ -389,6 +520,7 @@ async function doctorPoker(state, check) {
   } catch (error) {
     check('poker reachable', false, String(error));
   }
+  if (state.docker) return;
   // The web app is built from its own sources and the server's protocol; the server from its own.
   const serverBuilt = statSync(POKER_MAIN).mtimeMs;
   const webBuilt = statSync(POKER_WEB_INDEX).mtimeMs;
@@ -403,6 +535,53 @@ async function doctorPoker(state, check) {
       ? `poker dist built ${new Date(Math.min(serverBuilt, webBuilt)).toISOString()}`
       : `${stale.newest.file} changed after the build: run pnpm build, then launch a new run`,
   );
+}
+
+/** Both containers of the run's stack are running, KanbAI's healthy; its image is fresh. */
+function checkContainers(docker, check) {
+  for (const container of docker.containers) {
+    const inspect = spawnSync(
+      'docker',
+      [
+        'inspect',
+        '--format',
+        '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}',
+        container,
+      ],
+      { encoding: 'utf8' },
+    );
+    const status = inspect.status === 0 ? inspect.stdout.trim() : 'missing';
+    const ok = status === 'running' || status === 'running healthy';
+    check(`container ${container}`, ok, status);
+  }
+  // The image copied the checkout when the run was launched: a later change is not in it.
+  const sources = [...SOURCE_DIRS, POKER_SERVER_SRC, POKER_WEB_SRC];
+  const newest = newestSourceChange(sources);
+  check(
+    'image fresh',
+    newest.mtimeMs <= docker.builtAt,
+    newest.mtimeMs <= docker.builtAt
+      ? `${docker.image} built from the checkout at ${new Date(docker.builtAt).toISOString()}`
+      : `${newest.file} changed after the image was built: launch a new run`,
+  );
+}
+
+/** From this machine's LAN address, the poker room answers and KanbAI does not. */
+async function checkLan(state, check) {
+  const { lanIp, ports } = state.docker;
+  if (lanIp === null) {
+    check('lan address', false, 'this machine has no IPv4 address other than the loopback');
+    return;
+  }
+  const answer = (port) =>
+    fetch(`http://${lanIp}:${port}/api/health`, { signal: AbortSignal.timeout(4000) }).then(
+      (response) => String(response.status),
+      (error) => `no answer (${error.cause?.code ?? error.name})`,
+    );
+  const poker = await answer(ports.poker);
+  check(`lan: poker room on ${lanIp}:${ports.poker}`, poker === '200', poker);
+  const kanbai = await answer(ports.kanbai);
+  check(`lan: no kanbai on ${lanIp}:${ports.kanbai}`, kanbai.startsWith('no answer'), kanbai);
 }
 
 function playwright() {
@@ -592,6 +771,13 @@ async function cleanup(args) {
     console.log(`run ${run}: no instance left to stop`);
   } else {
     const state = readState(run);
+    if (state.docker) {
+      await cleanupDocker(state);
+      rmSync(dirs.run, { recursive: true, force: true });
+      const kept = existsSync(dirs.evidence) ? readdirSync(dirs.evidence) : [];
+      console.log(`evidence kept in ${dirs.evidence}: ${kept.length} entries`);
+      return 0;
+    }
     const processes = [...(state.poker ? [state.poker] : []), state];
     for (const { pid, url } of processes) {
       if (alive(pid)) {
@@ -614,6 +800,38 @@ async function cleanup(args) {
   return 0;
 }
 
+async function cleanupDocker(state) {
+  const { docker } = state;
+  const down = compose(docker, ['down', '--rmi', 'all', '--remove-orphans'], docker.log);
+  if (down.status !== 0) fail(`docker compose down failed:\n${down.stdout}${down.stderr}`);
+  const left = spawnSync(
+    'docker',
+    ['ps', '--all', '--quiet', '--filter', `label=com.docker.compose.project=${docker.project}`],
+    { encoding: 'utf8' },
+  ).stdout.trim();
+  if (left !== '') fail(`containers of ${docker.project} are left: ${left}`);
+  if (spawnSync('docker', ['image', 'inspect', docker.image]).status === 0) {
+    fail(`the image ${docker.image} is left`);
+  }
+  for (const url of [state.url, state.poker.url]) {
+    const stillAnswers = await fetch(`${url}/api/health`).then(
+      () => true,
+      () => false,
+    );
+    if (stillAnswers) fail(`${url} still answers after docker compose down`);
+  }
+  console.log(`removed ${docker.containers.join(', ')} and the image ${docker.image}`);
+}
+
+function dockerState(docker) {
+  const result = spawnSync(
+    'docker',
+    ['inspect', '--format', '{{.State.Status}}', docker.containers[0]],
+    { encoding: 'utf8' },
+  );
+  return result.status === 0 ? result.stdout.trim() : 'missing';
+}
+
 async function list() {
   const runs = join(ROOT, 'runs');
   if (!existsSync(runs)) return 0;
@@ -621,6 +839,12 @@ async function list() {
     const file = paths(run).state;
     if (!existsSync(file)) continue;
     const state = JSON.parse(readFileSync(file, 'utf8'));
+    if (state.docker) {
+      console.log(
+        `${run}\tdocker ${dockerState(state.docker)}\t${state.url}\t${state.seed}\tpoker ${state.poker.url}`,
+      );
+      continue;
+    }
     const poker = state.poker
       ? `\tpoker ${alive(state.poker.pid) ? 'alive' : 'dead'} ${state.poker.url}`
       : '';
