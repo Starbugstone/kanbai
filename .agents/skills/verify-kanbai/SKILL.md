@@ -126,7 +126,8 @@ code, stdout and stderr to `cli-NN.json`. Commands, JSON shapes and exit codes: 
 started by `launch` has its own in-memory forge and never sees CLI writes. So prove a CLI write
 from that command's own `--json` output, and never chain a write and a read across two
 commands. Only the configuration file (`repo add`, `repo remove`, `repo rename`, `team`)
-persists between commands.
+persists between commands, and since the server reads that same file on every call, the web UI
+shows those changes too.
 
 ## Evidence
 
@@ -177,5 +178,7 @@ Runs are independent: own port, own seed, own configuration file. Several can ru
 - The real forges. Writes would land on real repositories; use the `run-app` skill to show the
   user the real app instead.
 - The scrum poker packages (`packages/poker-server`, `packages/poker-web`), not yet in the map.
+  KanbAI's `Scrum poker` navigation link is reachable: launch with `KANBAI_POKER_URL` set (see
+  `features/README.md`).
 - GitLab uploads, time tracking and the team setting have e2e specs (`e2e/tests/`) but no
   journey here yet. Their seeds (`TRACKED_SPRINT_SEED`, GitLab seeds) launch with `--seed`.

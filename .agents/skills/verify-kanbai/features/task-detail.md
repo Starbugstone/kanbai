@@ -10,7 +10,7 @@ here and moves the task through its workflow.
 - `task-fields` edits title, type, priority, story points and assignee.
 - `task-content` edits the description and Definition of Done.
 - `task-comment` posts a Markdown comment from the History tab.
-- `task-workflow` offers Start (To do task of the active sprint), Block with a reason, Unblock, Abandon with a reason, Reopen (Done task), Add to active sprint.
+- `task-workflow` offers Start (To do task of the active sprint), Block with a reason, Unblock, Abandon with a reason, Reopen (Done or Abandoned task), Pause, Resume, Back to To do, Add to active sprint.
 - `task-problem` explains a reference that is invalid, ambiguous or of a repository not followed.
 
 ## How to get to it (user POV)
@@ -34,11 +34,13 @@ Preconditions:
 - **Read it back.** After a reload the title, 5 SP, `alice` and the comment (with its `<strong>`)
   are there, and the backlog row of `acme/api#6` shows the new title and estimate.
 - **Start, block, unblock.** On `e2e:ACTIVE_SPRINT_SEED` open `/tasks/acme/api%232`, click
-  `action-start` (`task-status` reads `In progress`), then `action-block` › `confirm-trigger`,
+  `action-start` (`task-status` reads `In progress`, and `assignee-login` reads `alice`: Start
+  assigns the current user to an unassigned task), then `action-block` › `confirm-trigger`,
   fill `block-reason`, `confirm-confirm` (`badge-blocked` appears), then `action-unblock`.
-  `tab-history` shows one `block-cycle` and generated titles `KanbAI · Sprint 2 · start`,
-  `KanbAI · Blocked`, `KanbAI · Unblocked`. Adapt `../journeys/task-detail-edit.js`; the steps
-  mirror `e2e/tests/journeys.spec.ts` ("in the active sprint").
+  `tab-history` shows one `block-cycle` and generated titles `KanbAI · Sprint 2 · start` (already
+  in the seed), `KanbAI · Blocked`, `KanbAI · Unblocked`. Adapt
+  `../journeys/task-detail-edit.js`; the steps mirror `e2e/tests/journeys.spec.ts` ("in the
+  active sprint").
 - **Bad references.** Open `/tasks/not-a-reference`: `task-problem` reads `Not a task
 reference`. Open `/tasks/acme/unknown%231`: `Repository not followed`.
 
@@ -46,8 +48,9 @@ reference`. Open `/tasks/acme/unknown%231`: `Repository not followed`.
 
 - Start appears only for a To do task attached to the active sprint's milestone. On the `basic`
   seed most open tasks are outside Sprint 2.
-- There is no Done button: a merged pull/merge request closes the issue. Reopen appears on a
-  Done task.
-- Comments are posted from the History tab, not the Details tab.
+- There is no Done button: a merged pull/merge request closes the issue. Reopen appears on any
+  task that is neither To do nor In progress: Done or Abandoned (`acme/api#2` on `basic`).
+- The tabs are `Overview` and `History (N)`. Comments are posted from History; `Details` is the
+  side panel's heading, not a tab.
 - A forge write can be partial; read the task back after a reload rather than trusting the
   saved indicator.

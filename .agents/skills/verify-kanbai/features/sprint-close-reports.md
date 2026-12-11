@@ -16,9 +16,11 @@ show each one's tasks and its meeting report.
 
 ## How to get to it (user POV)
 
-- `Close the sprint` on the Kanban (`kanban-close-sprint`), or `/sprints/close`.
+- `Close the sprint` on the Kanban (`kanban-close-sprint`) or the backlog toolbar
+  (`close-sprint-link`), or `/sprints/close`.
 - `Reports` in the side navigation, then a sprint, then its report link (`sprint-report-link`).
-- The link in the backlog notice after closing.
+- `Open its report` in the backlog notice after closing, which opens the meeting report
+  (`/reports/<n>/report`).
 
 ## Driving it with verify-kanbai
 
@@ -34,12 +36,16 @@ Preconditions:
 - **Read it back.** `/backlog` shows `backlog-notice` naming Sprint 2. `/reports/2` shows
   `sprint-state` Closed and one `sprint-task` with the comment. The meeting report has one
   `report-row` with the comment.
-- **Done from the closing form.** Choose `done` in `closing-status-select`: `closing-remaining`
-  becomes 0 and read-only. Steps in `e2e/tests/journeys.spec.ts` ("closing the active sprint").
+- **Done from the closing form.** Needs its own fresh run (`close-2`): after `close-1` there is
+  no active sprint. Choose `done` in `closing-status-select`: it writes the status to the forge
+  at once, before the close is confirmed. `closing-remaining` becomes 0 and read-only, and
+  `closing-done` starts empty: fill it before `confirm-trigger` enables. Steps in
+  `e2e/tests/journeys.spec.ts` ("closing the active sprint").
 
 ## Gotchas
 
 - The backlog notice disappears after a reload; capture it before.
+- On `/reports` every row has a `sprint-report-link`: scope it to `sprint-row-<n>`.
 - Copy for Confluence needs clipboard permissions in the browser context; the shipped runner
   does not grant them.
 - Closing is irreversible on a real forge. On the fake forge it lasts until cleanup.

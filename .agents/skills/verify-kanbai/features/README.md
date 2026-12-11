@@ -15,12 +15,12 @@ then follow the feature file that matches the change. Commands below shorten the
 
 ## Seeds
 
-| Seed (`--seed`)          | World                                                                                                                                                                              |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `basic` (default)        | `acme/api` (#1 to #7) and `acme/web` (#1 to #4) on github.com. Sprint 1 closed, Sprint 2 active. New issues get #13 on `acme/api`.                                                 |
-| `e2e:BACKLOG_SEED`       | `acme/api`: #1 Done in closed Sprint 1 (5 SP), #2 `Export invoices as CSV` Ready (3 SP), #3, #4 not Ready (no DoD). No active sprint. Also `acme/no-rules` without `.kanbai.yaml`. |
-| `e2e:ACTIVE_SPRINT_SEED` | The same, with Sprint 2 active and #2 planned in it at 3 SP.                                                                                                                       |
-| `e2e:REVIEWS_SEED`       | Pull requests #10 and #11 on `acme/api` waiting for alice's review, #11 with enough approvals.                                                                                     |
+| Seed (`--seed`)          | World                                                                                                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `basic` (default)        | `acme/api` (#1 to #7) and `acme/web` (#1 to #4) on github.com. Sprint 1 closed, Sprint 2 active. New issues get #13 on `acme/api`.                                                       |
+| `e2e:BACKLOG_SEED`       | `acme/api`: #1 Done in closed Sprint 1 (5 SP), #2 `Export invoices as CSV` Ready (3 SP), #3 Ready, #4 not Ready (no DoD). No active sprint. Also `acme/no-rules` without `.kanbai.yaml`. |
+| `e2e:ACTIVE_SPRINT_SEED` | The same, with Sprint 2 active and #2 planned in it at 3 SP.                                                                                                                             |
+| `e2e:REVIEWS_SEED`       | Pull requests #10 and #11 on `acme/api` waiting for alice's review, #11 with enough approvals.                                                                                           |
 
 The other `e2e:` seeds are described next to their export in `e2e/tests/seeds.ts`.
 
@@ -60,4 +60,7 @@ this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with veri
 - [Reviews](./reviews.md): pull/merge requests waiting for the user's approval.
 - [CLI](./cli.md): `kanbai` commands for humans and agents, with JSON output and exit codes.
 
-Not mapped yet: GitLab uploads, time tracking, the team setting, the scrum poker packages.
+Not mapped yet: GitLab uploads, time tracking, the team setting, the scrum poker packages. The
+`Scrum poker` link in the side navigation appears only when `kanbai serve` has `KANBAI_POKER_URL`:
+`launch` passes its environment on, so `KANBAI_POKER_URL=http://poker.example:4343 vk launch …`
+shows it (it opens the URL in a `kanbai-poker` tab).
