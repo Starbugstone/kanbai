@@ -146,7 +146,8 @@ function rename(event: Event) {
     >
       <div class="flex min-w-0 flex-col gap-3">
         <PokerTable />
-        <AiReasons class="mx-auto w-full max-w-4xl" />
+        <!-- The bottom seat's card hangs below the table: keep the panel clear of it. -->
+        <AiReasons class="mx-auto mt-8 w-full max-w-4xl" />
       </div>
       <SidePanel class="lg:sticky lg:top-4" />
     </main>
