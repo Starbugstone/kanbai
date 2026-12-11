@@ -11,7 +11,7 @@ export function readCardInput(
   typed: string,
 ): { state: 'card'; card: Card } | { state: 'wait' } | { state: 'none' } {
   if (typed === 'c') return { state: 'card', card: 'coffee' };
-  const value = typed === '.5' ? '0.5' : typed;
+  const value = deckSpelling(typed);
   const exact = DECK.find((card) => card === value);
   const longer = DECK.some((card) => card !== value && card.startsWith(value));
   if (exact !== undefined && !longer) return { state: 'card', card: exact };
@@ -21,6 +21,11 @@ export function readCardInput(
 
 /** The card the keys name once typing stops, if any. */
 export function settleCardInput(typed: string): Card | null {
-  const value = typed === '.5' ? '0.5' : typed;
+  const value = deckSpelling(typed);
   return DECK.find((card) => card === value) ?? null;
+}
+
+/** `.5` and the `.` typed before its `5` are spelled `0.5` and `0.` in the deck. */
+function deckSpelling(typed: string): string {
+  return typed.startsWith('.') ? `0${typed}` : typed;
 }

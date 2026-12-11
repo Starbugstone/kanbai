@@ -28,7 +28,11 @@ while IFS=' ' read -r forge host; do
   export "$var=$token"
   token_vars+=("$var")
 done < <(node -e '
-  const { repos = [] } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const fs = require("fs");
+  // No configuration yet (first start): github.com still gets its token.
+  const { repos = [] } = fs.existsSync(process.argv[1])
+    ? JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+    : {};
   const seen = new Set();
   for (const { forge, host } of [{ forge: "github", host: "github.com" }, ...repos]) {
     const line = `${forge} ${host.trim().toLowerCase().replace(/\/+$/, "")}`;

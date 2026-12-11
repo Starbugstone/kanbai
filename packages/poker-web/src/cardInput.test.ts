@@ -14,6 +14,8 @@ describe('readCardInput', () => {
     expect(readCardInput('1')).toEqual({ state: 'wait' });
     expect(readCardInput('10')).toEqual({ state: 'wait' });
     expect(readCardInput('0')).toEqual({ state: 'wait' });
+    expect(readCardInput('.')).toEqual({ state: 'wait' });
+    expect(settleCardInput('.')).toBeNull();
     expect(settleCardInput('1')).toBe('1');
     expect(settleCardInput('10')).toBeNull();
   });

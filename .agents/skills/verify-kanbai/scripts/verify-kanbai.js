@@ -68,11 +68,16 @@ function paths(run) {
   };
 }
 
+/** A run id names one folder under runs/ and evidence/: `.` and `..` would name their parents. */
+function checkRunId(run) {
+  if (!/^[\w.-]+$/.test(run) || /^\.+$/.test(run)) fail(`invalid run id ${run}`);
+  return run;
+}
+
 function runId(args) {
   const run = option(args, '--run') ?? process.env.KANBAI_VERIFY_RUN;
   if (run === undefined) fail('pass --run <id> (printed by launch) or set KANBAI_VERIFY_RUN');
-  if (!/^[\w.-]+$/.test(run)) fail(`invalid run id ${run}`);
-  return run;
+  return checkRunId(run);
 }
 
 function readState(run) {
@@ -157,9 +162,10 @@ async function getJson(url, path) {
 async function launch(args) {
   const seedSpec = option(args, '--seed');
   const followed = optionList(args, '--follow');
-  const run =
+  const run = checkRunId(
     option(args, '--run') ??
-    `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`;
+      `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`,
+  );
   if (args.length > 0) fail(`unknown arguments: ${args.join(' ')}`);
   if (!existsSync(BIN) || !existsSync(WEB_INDEX)) {
     fail('the build is missing: run `pnpm build` at the repository root first');
