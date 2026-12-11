@@ -88,6 +88,41 @@ export const MAX_NAME_LENGTH = 24;
 /** The most tasks one request may queue. */
 export const MAX_QUEUED_AT_ONCE = 200;
 
+/** An AI player's explanation of its card: at most this many sentences and characters. */
+export const MAX_REASON_SENTENCES = 2;
+export const MAX_REASON_LENGTH = 400;
+
+/**
+ * What is wrong with an AI player's explanation, or null when it is one or two sentences of at
+ * most `MAX_REASON_LENGTH` characters. A sentence ends with `.`, `!`, `?` or `…` followed by a
+ * space or the end: `0.5` or `v1.2` end nothing.
+ */
+export function reasonProblem(reason: string): string | null {
+  const text = normalizeReason(reason);
+  if (text === '') {
+    return 'Explain the card: which story points and why, in at most 2 sentences.';
+  }
+  if (text.length > MAX_REASON_LENGTH) {
+    return `Keep the explanation to ${String(MAX_REASON_LENGTH)} characters at most (it has ${String(text.length)}).`;
+  }
+  const sentences = countSentences(text);
+  if (sentences > MAX_REASON_SENTENCES) {
+    return `Keep the explanation to ${String(MAX_REASON_SENTENCES)} sentences at most (it has ${String(sentences)}).`;
+  }
+  return null;
+}
+
+/** The explanation as stored: whitespace runs, line breaks included, become one space. */
+export function normalizeReason(reason: string): string {
+  return reason.replace(/\s+/g, ' ').trim();
+}
+
+function countSentences(text: string): number {
+  const ends = text.match(/[.!?\u2026]+(?=\s|$)/g)?.length ?? 0;
+  const unterminated = /[.!?\u2026]$/.test(text) ? 0 : 1;
+  return ends + unterminated;
+}
+
 export function cardPoints(card: Card): number | null {
   if (card === '?' || card === 'coffee') return null;
   return Number(card);
@@ -119,6 +154,13 @@ export interface PlayerView {
   readonly card: Card | null;
   /** Rounds where this player's card was the final decision. */
   readonly hits: number;
+  /** An AI agent, seated through the `kanbai poker` commands. */
+  readonly ai: boolean;
+  /**
+   * An AI player's explanation of its card (which story points and why, in at most 2 sentences),
+   * once revealed; null before, and always null for a human.
+   */
+  readonly reason: string | null;
 }
 
 export interface Decision {

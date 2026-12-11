@@ -438,4 +438,114 @@ describe('poker app', () => {
     expect((await errorOf(refused)).code).toBe('content-changed');
     expect((await kanbaiTask()).title).toBe('Export the report');
   });
+
+  describe('AI players', () => {
+    const REASON =
+      '5 SP: the export reuses the existing report query. The Definition of Done only adds one format.';
+    const joinAi = async (send: (path: string, body: unknown) => Promise<Response>) =>
+      ((await (await send('/api/join', { name: 'Claude', ai: true })).json()) as JoinResponse)
+        .token;
+
+    it('keeps the card and its explanation hidden until the reveal, then shows both', async () => {
+      const { app, send, host, join } = await setup();
+      const ai = await joinAi(send);
+      const ada = await join('Ada');
+      await host('/api/host/task', { task: TASK });
+
+      const voted = await send('/api/vote', { card: '5', reason: REASON }, { 'x-poker-player': ai });
+      expect(voted.status).toBe(204);
+      const state = async () =>
+        (await (await app.request(`${POKER}/api/state`)).json()) as RoomSnapshot;
+      const hidden = await state();
+      expect(hidden.players.find((p) => p.name === 'Claude')).toMatchObject({
+        ai: true,
+        online: true,
+        voted: true,
+        card: null,
+        reason: null,
+      });
+      expect(JSON.stringify(hidden)).not.toContain('existing report query');
+
+      await send('/api/vote', { card: '3' }, { 'x-poker-player': ada });
+      await host('/api/host/reveal');
+      const revealed = await state();
+      expect(revealed.players.map((p) => [p.name, p.ai, p.card, p.reason])).toEqual([
+        ['Claude', true, '5', REASON],
+        ['Ada', false, '3', null],
+      ]);
+
+      await host('/api/host/revote');
+      expect((await state()).players[0]).toMatchObject({ voted: false, reason: null });
+    });
+
+    it('refuses an AI card without an explanation of at most 2 sentences, saying why', async () => {
+      const { room, send } = await setup();
+      const ai = await joinAi(send);
+      const vote = (body: unknown) => send('/api/vote', body, { 'x-poker-player': ai });
+
+      const missing = await vote({ card: '5' });
+      expect(missing.status).toBe(400);
+      expect(await errorOf(missing)).toEqual({
+        code: 'invalid-reason',
+        message: 'Explain the card: which story points and why, in at most 2 sentences.',
+      });
+      const three = await vote({ card: '5', reason: 'I chose 5. It is small. Tests exist.' });
+      expect(await errorOf(three)).toMatchObject({
+        code: 'invalid-reason',
+        message: 'Keep the explanation to 2 sentences at most (it has 3).',
+      });
+      const long = await vote({ card: '5', reason: 'a'.repeat(5000) });
+      expect(long.status).toBe(400);
+      expect((await errorOf(long)).code).toBe('invalid-reason');
+      expect(room.snapshot().players[0]?.voted).toBe(false);
+
+      // Taking the card back needs no explanation.
+      expect((await vote({ card: null })).status).toBe(204);
+    });
+
+    it('leaves human votes as they were: no explanation, none taken', async () => {
+      const { send, join } = await setup();
+      const ada = await join('Ada');
+
+      const explained = await send(
+        '/api/vote',
+        { card: '5', reason: REASON },
+        { 'x-poker-player': ada },
+      );
+      expect(explained.status).toBe(400);
+      expect((await errorOf(explained)).code).toBe('reason-not-allowed');
+      expect((await send('/api/vote', { card: '5' }, { 'x-poker-player': ada })).status).toBe(204);
+    });
+
+    it('waits for a seated AI before the auto-reveal, though it keeps no stream open', async () => {
+      const { app, room, send, join } = await setup();
+      const ai = await joinAi(send);
+      const ada = await join('Ada');
+      const controller = new AbortController();
+      const stream = await app.request(`${POKER}/api/events?token=${ada}`, {
+        signal: controller.signal,
+      });
+      await (stream.body as ReadableStream<Uint8Array>).getReader().read();
+
+      await send('/api/vote', { card: '3' }, { 'x-poker-player': ada });
+      expect(room.snapshot().phase).toBe('voting');
+      await send('/api/vote', { card: '5', reason: REASON }, { 'x-poker-player': ai });
+
+      expect(room.snapshot().phase).toBe('revealed');
+      controller.abort();
+    });
+
+    it('serves the details of the current task to a client without a stream', async () => {
+      const { app, room, host } = await setup();
+      expect(await (await app.request(`${POKER}/api/details`)).json()).toBeNull();
+      await host('/api/host/task', { task: TASK });
+      await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
+
+      const details = (await (await app.request(`${POKER}/api/details`)).json()) as unknown;
+      expect(details).toMatchObject({
+        ref: 'acme/api#1',
+        details: { description: 'Context.', definitionOfDone: '- [ ] It exports' },
+      });
+    });
+  });
 });

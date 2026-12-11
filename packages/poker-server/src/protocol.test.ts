@@ -4,6 +4,8 @@ import {
   EMOTES,
   NUDGE,
   THROWABLES,
+  MAX_REASON_LENGTH,
+  reasonProblem,
   voteStats,
   type Card,
   type PlayerView,
@@ -19,6 +21,8 @@ function played(...cards: (Card | null)[]): PlayerView[] {
     voted: card !== null,
     card,
     hits: 0,
+    ai: false,
+    reason: null,
   }));
 }
 
@@ -75,5 +79,23 @@ describe('ids', () => {
     }
     expect(AVATARS).toHaveLength(32);
     expect(THROWABLES).toContain(NUDGE);
+  });
+});
+
+describe('reasonProblem', () => {
+  it('takes one or two sentences, decimals and versions included', () => {
+    expect(reasonProblem('5 SP: the export reuses the 0.5 release of the v1.2 report.')).toBeNull();
+    expect(
+      reasonProblem('I chose 8. Two services change and the Definition of Done asks for tests'),
+    ).toBeNull();
+    expect(reasonProblem('Why 3? It is a one-line fix!')).toBeNull();
+  });
+
+  it('refuses an empty explanation, a third sentence and a long one, saying why', () => {
+    expect(reasonProblem('  \n ')).toMatch(/Explain the card/);
+    expect(reasonProblem('I chose 5. It is small. Tests exist.')).toMatch(
+      /2 sentences at most \(it has 3\)/,
+    );
+    expect(reasonProblem('a'.repeat(MAX_REASON_LENGTH + 1))).toMatch(/400 characters at most/);
   });
 });
