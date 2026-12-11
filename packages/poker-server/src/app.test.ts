@@ -4,7 +4,15 @@ import { createApp } from '@kanbai/server';
 import { describe, expect, it, vi } from 'vitest';
 import { createPokerApp } from './app.js';
 import { createKanbaiClient } from './kanbai.js';
-import type { ErrorBody, JoinResponse, RoomSnapshot, TaskSummary } from './protocol.js';
+import {
+  AVATARS,
+  EMOTES,
+  THROWABLES,
+  type ErrorBody,
+  type JoinResponse,
+  type RoomSnapshot,
+  type TaskSummary,
+} from './protocol.js';
 import { Room } from './room.js';
 
 const KANBAI = 'http://127.0.0.1:4242';
@@ -117,6 +125,29 @@ describe('poker app', () => {
 
     const snapshot = (await (await app.request(`${POKER}/api/state`)).json()) as RoomSnapshot;
     expect(snapshot.players).toMatchObject([{ name: 'Ada', voted: true, card: null }]);
+  });
+
+  it('takes art ids for avatars, throws and emotes, and refuses the emoji older pages sent', async () => {
+    const { room, send, join } = await setup();
+
+    const joined = await send('/api/join', { name: 'Ada', avatar: AVATARS[2] });
+    expect(joined.status).toBe(200);
+    expect((await send('/api/join', { name: 'Old', avatar: '🐐' })).status).toBe(400);
+    expect((await send('/api/join', { name: 'Odd', avatar: 'dragon' })).status).toBe(400);
+    expect(room.snapshot().players.map((p) => [p.name, p.avatar])).toEqual([['Ada', AVATARS[2]]]);
+
+    const ada = ((await joined.json()) as JoinResponse).token;
+    const bob = await join('Bob');
+    const bobId = room.snapshot().players.find((p) => p.name === 'Bob')?.id ?? '';
+    const as = (token: string) => ({ 'x-poker-player': token });
+    expect((await send('/api/react', { to: bobId, emoji: THROWABLES[0] }, as(ada))).status).toBe(
+      204,
+    );
+    expect((await send('/api/react', { to: bobId, emoji: '🍅' }, as(ada))).status).toBe(400);
+    expect((await send('/api/react', { to: bobId, emoji: 'banana' }, as(ada))).status).toBe(400);
+    expect((await send('/api/emote', { emoji: EMOTES[0] }, as(bob))).status).toBe(204);
+    expect((await send('/api/emote', { emoji: '👏' }, as(bob))).status).toBe(400);
+    expect((await send('/api/profile', { avatar: '🦊' }, as(bob))).status).toBe(400);
   });
 
   it('refuses a vote from a token the room does not know, and a card off the deck', async () => {
