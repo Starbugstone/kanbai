@@ -1,0 +1,33 @@
+services:
+  kanbai:
+    build: .
+    image: kanbai:local
+    container_name: kanbai
+    ports:
+      - '127.0.0.1:${KANBAI_PORT:-4242}:${KANBAI_PORT:-4242}'
+      # The poker room shares this container's network (see `poker`), so its port is published here.
+      - '${POKER_LAN_BIND:-0.0.0.0}:${POKER_PORT:-4343}:${POKER_PORT:-4343}'
+    environment:
+      KANBAI_PORT: ${KANBAI_PORT:-4242}
+      # The facilitator link, in KanbAI's navigation. KanbAI listens on 127.0.0.1 only, so only this
+      # machine sees it.
+      KANBAI_POKER_URL: ${KANBAI_POKER_URL:-}
+    volumes:
+      - ${HOME}/.config/kanbai:/home/node/.config/kanbai
+    restart: unless-stopped
+
+  # Scrum poker for the LAN. It reaches KanbAI on 127.0.0.1, which KanbAI requires, by sharing the
+  # kanbai container's network; it holds no forge token itself.
+  poker:
+    image: kanbai:local
+    pull_policy: never
+    container_name: kanbai-poker
+    depends_on: [kanbai]
+    network_mode: service:kanbai
+    entrypoint: ['node', '/app/packages/poker-server/dist/main.js']
+    environment:
+      POKER_PORT: ${POKER_PORT:-4343}
+      KANBAI_URL: http://127.0.0.1:${KANBAI_PORT:-4242}
+      POKER_HOST_KEY: ${POKER_HOST_KEY:-}
+      POKER_PUBLIC_URL: ${POKER_PUBLIC_URL:-}
+    restart: unless-stopped
