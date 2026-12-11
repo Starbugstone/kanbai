@@ -85,6 +85,9 @@ export const MAX_ROOM_NAME_LENGTH = 60;
 
 export const MAX_NAME_LENGTH = 24;
 
+/** The most tasks one request may queue. */
+export const MAX_QUEUED_AT_ONCE = 200;
+
 export function cardPoints(card: Card): number | null {
   if (card === '?' || card === 'coffee') return null;
   return Number(card);

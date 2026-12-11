@@ -37,7 +37,7 @@ done < <(node -e '
   for (const { forge, host } of [{ forge: "github", host: "github.com" }, ...repos]) {
     const line = `${forge} ${host.trim().toLowerCase().replace(/\/+$/, "")}`;
     if (!seen.has(line)) { seen.add(line); console.log(line); }
-  }' "$HOME/.config/kanbai/config.json" 2>/dev/null || true)
+  }' "$config_dir/config.json" 2>/dev/null || true)
 {
   printf 'services:\n  kanbai:\n    environment:'
   if [ ${#token_vars[@]} -eq 0 ]; then printf ' []\n'; else printf '\n'; printf '      - %s\n' "${token_vars[@]}"; fi

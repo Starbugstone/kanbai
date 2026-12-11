@@ -43,7 +43,9 @@ const SEED: FakeForgeSeed = {
 };
 
 /** `beforeWrite` runs while the poker server waits on a KanbAI write. */
-async function setup(options: { beforeWrite?: (room: Room) => void } = {}) {
+async function setup(
+  options: { beforeWrite?: (room: Room) => void; disconnectGraceMs?: number } = {},
+) {
   let config: UserConfig = {
     version: 1,
     repos: [{ forge: 'github', host: 'github.com', path: 'acme/api' }],
@@ -68,7 +70,9 @@ async function setup(options: { beforeWrite?: (room: Room) => void } = {}) {
       return Promise.resolve(kanbaiApp.request(input, init));
     },
   });
-  const room = new Room();
+  const room = new Room(
+    options.disconnectGraceMs === undefined ? {} : { disconnectGraceMs: options.disconnectGraceMs },
+  );
   room.open('Refinement');
   const app = createPokerApp({ room, kanbai, hostKey: HOST_KEY });
 
@@ -258,7 +262,7 @@ describe('poker app', () => {
   });
 
   it('reveals when the last player still to vote goes offline', async () => {
-    const { app, room, send, join } = await setup();
+    const { app, room, send, join } = await setup({ disconnectGraceMs: 0 });
     const tokens = [await join('Ada'), await join('Bob'), await join('Cy')];
     const streams = await Promise.all(
       tokens.map(async (token) => {

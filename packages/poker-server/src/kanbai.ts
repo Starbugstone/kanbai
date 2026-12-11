@@ -7,7 +7,8 @@ const taskSchema = z.object({
   repo: z.object({ host: z.string(), path: z.string() }),
   number: z.number().int().positive(),
   title: z.string(),
-  url: z.string(),
+  // Every player opens it as a link.
+  url: z.url({ protocol: /^https?$/ }),
   type: z.string().nullable(),
   priority: z.string(),
   estimate: z.number().nullable(),

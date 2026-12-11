@@ -35,6 +35,11 @@ export interface RoomOptions {
   readonly randomToken?: () => string;
   /** Runs `run` after `ms`; returns a function that cancels it. */
   readonly schedule?: (run: () => void, ms: number) => () => void;
+  /**
+   * How long a voter may be offline before the round reveals without their card: a reload or a
+   * network blip is not leaving. 5 s by default.
+   */
+  readonly disconnectGraceMs?: number;
 }
 
 interface Player {
@@ -70,6 +75,7 @@ export class Room {
   private readonly now: () => number;
   private readonly randomToken: () => string;
   private readonly schedule: (run: () => void, ms: number) => () => void;
+  private readonly disconnectGraceMs: number;
   private isOpen = false;
   private name: string | null = null;
   private phase: Phase = 'voting';
@@ -89,6 +95,7 @@ export class Room {
     this.now = options.now ?? Date.now;
     this.randomToken = options.randomToken ?? (() => randomBytes(18).toString('base64url'));
     this.schedule = options.schedule ?? defaultSchedule;
+    this.disconnectGraceMs = options.disconnectGraceMs ?? 5_000;
   }
 
   subscribe(listener: (event: RoomEvent) => void): () => void {
@@ -170,7 +177,7 @@ export class Room {
       id,
       token,
       name: cleanedName,
-      avatar: avatar ?? AVATARS[(index - 1) % AVATARS.length] ?? '🐐',
+      avatar: avatar ?? AVATARS[(index - 1) % AVATARS.length] ?? AVATARS[0],
       spectator: false,
       card: null,
       hits: 0,
@@ -203,7 +210,7 @@ export class Room {
       if (player.connections === 0 && this.players.get(token) === player) {
         this.changed();
         // The others may all have voted already: the one who left was the last card awaited.
-        this.revealIfEveryoneVoted();
+        this.schedule(() => this.revealIfEveryoneVoted(), this.disconnectGraceMs);
       }
     };
   }
@@ -351,7 +358,8 @@ export class Room {
    * then moves on.
    */
   recordDecision(task: TaskSummary, points: number): void {
-    if (this.phase === 'revealed') {
+    // The table may have moved to another task's cards while the estimate was being written.
+    if (this.phase === 'revealed' && this.task?.ref === task.ref) {
       for (const player of this.players.values()) {
         if (player.card !== null && cardPoints(player.card) === points) player.hits++;
       }

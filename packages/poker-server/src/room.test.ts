@@ -93,6 +93,33 @@ describe('Room', () => {
     expect(() => room.vote(sam, '1')).toThrow('Spectators do not vote.');
   });
 
+  it('waits a moment for a voter who drops, and reveals only if they stay away', () => {
+    const { room, join, last, tick } = setup();
+    const ada = join('Ada');
+    const bob = join('Bob');
+    const cy = room.join('Cy').token;
+    let disconnect = room.connect(cy);
+    room.vote(ada, '3');
+    room.vote(bob, '5');
+
+    disconnect();
+    tick(1_000);
+    disconnect = room.connect(cy);
+    tick(10_000);
+    expect(last().phase).toBe('voting');
+    room.vote(cy, '8');
+    expect(last().phase).toBe('revealed');
+
+    room.revote();
+    room.vote(ada, '3');
+    room.vote(bob, '5');
+    disconnect();
+    tick(4_999);
+    expect(last().phase).toBe('voting');
+    tick(1);
+    expect(last().phase).toBe('revealed');
+  });
+
   it('locks the votes once revealed, and clears them on a revote', () => {
     const { room, join, last } = setup({ autoReveal: false });
     const ada = join('Ada');
@@ -198,6 +225,21 @@ describe('Room', () => {
       ['Ada', 1],
       ['Bob', 0],
     ]);
+  });
+
+  it('scores nobody for an estimate that lands after the table moved to other cards', () => {
+    const { room, join, last } = setup();
+    const ada = join('Ada');
+    const bob = join('Bob');
+    room.startTask(task(1));
+    room.startTask(task(2));
+    room.vote(ada, '5');
+    room.vote(bob, '3');
+
+    room.recordDecision(task(1), 5);
+
+    expect(last().players.map((p) => p.hits)).toEqual([0, 0]);
+    expect(last()).toMatchObject({ phase: 'revealed', task: { ref: task(2).ref } });
   });
 
   it('shares emotes with the same rate limit as reactions', () => {

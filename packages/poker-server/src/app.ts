@@ -11,6 +11,7 @@ import {
   AVATARS,
   DECK,
   EMOTES,
+  MAX_QUEUED_AT_ONCE,
   MAX_ROOM_NAME_LENGTH,
   PRIORITIES,
   THROWABLES,
@@ -284,6 +285,10 @@ export function createPokerApp(options: PokerAppOptions) {
         .map((line) => line.trim())
         .filter((line) => line !== '');
       try {
+        // Labels first: they take no base, so when the content write fails after them, the
+        // same save can be sent again. Content written first would make its retry stale.
+        if (edit.type !== undefined) await kanbai.setType(task, edit.type);
+        if (edit.priority !== undefined) await kanbai.setPriority(task, edit.priority);
         if (
           edit.title !== undefined ||
           edit.description !== undefined ||
@@ -296,8 +301,6 @@ export function createPokerApp(options: PokerAppOptions) {
             base: edit.base,
           });
         }
-        if (edit.type !== undefined) await kanbai.setType(task, edit.type);
-        if (edit.priority !== undefined) await kanbai.setPriority(task, edit.priority);
       } finally {
         await loadDetails();
       }
@@ -307,10 +310,14 @@ export function createPokerApp(options: PokerAppOptions) {
       room.startTask(c.req.valid('json').task);
       return c.body(null, 204);
     })
-    .post('/api/host/queue', json(z.object({ tasks: z.array(taskSchema).max(200) })), (c) => {
-      room.enqueue(c.req.valid('json').tasks);
-      return c.body(null, 204);
-    })
+    .post(
+      '/api/host/queue',
+      json(z.object({ tasks: z.array(taskSchema).max(MAX_QUEUED_AT_ONCE) })),
+      (c) => {
+        room.enqueue(c.req.valid('json').tasks);
+        return c.body(null, 204);
+      },
+    )
     .post('/api/host/queue/remove', json(z.object({ ref: z.string() })), (c) => {
       room.dequeue(c.req.valid('json').ref);
       return c.body(null, 204);
