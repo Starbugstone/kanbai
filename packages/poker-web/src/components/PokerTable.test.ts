@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { provideRoom, type RoomStore } from '../room.js';
+import { toasts } from '../toasts.js';
 import PokerTable from './PokerTable.vue';
 
 const player = (id: string, name: string): PlayerView => ({
@@ -38,8 +39,9 @@ function mountTable(options: {
 }) {
   const host = vi.fn(() => Promise.resolve());
   const react = vi.fn(() => Promise.resolve());
+  const snapshot = ref(options.snapshot ?? ROOM);
   const room = {
-    snapshot: ref(options.snapshot ?? ROOM),
+    snapshot,
     playerId: ref(options.playerId),
     isHost: computed(() => options.isHost),
     onReaction: () => () => undefined,
@@ -51,7 +53,7 @@ function mountTable(options: {
     attachTo: document.body,
     global: { plugins: [{ install: (app) => provideRoom(app, room) }] },
   });
-  return { table, host, react };
+  return { table, host, react, snapshot };
 }
 
 beforeEach(() => {
@@ -152,5 +154,61 @@ describe('PokerTable AI seats', () => {
 
     expect(table.get('[data-seat="p-ai"] .ai-badge').text()).toBe('AI');
     expect(table.find('[data-seat="p-bob"] .ai-badge').exists()).toBe(false);
+  });
+});
+
+describe('PokerTable AI wait', () => {
+  beforeEach(() => {
+    toasts.value = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    toasts.value = [];
+  });
+
+  const waiting: RoomSnapshot = {
+    ...ROOM,
+    players: [
+      { ...player('p-ada', 'Ada'), voted: true },
+      { ...player('p-ai', 'Claude'), ai: true },
+    ],
+  };
+
+  it('offers the facilitator to remove an AI the round has waited on for 10 seconds', async () => {
+    vi.useFakeTimers();
+    const { host } = mountTable({ isHost: true, playerId: 'p-ada', snapshot: waiting });
+
+    vi.advanceTimersByTime(9_000);
+    expect(toasts.value).toEqual([]);
+    vi.advanceTimersByTime(1_000);
+    expect(toasts.value).toMatchObject([
+      { message: 'Everyone voted but Claude (AI).', action: { label: 'Remove Claude' } },
+    ]);
+
+    toasts.value[0]?.action?.run();
+    await flushPromises();
+
+    expect(host).toHaveBeenCalledWith('POST', 'kick', { playerId: 'p-ai' });
+    expect(toasts.value.map((item) => item.message)).toEqual(['Claude left the table.']);
+  });
+
+  it('withdraws the offer once the AI votes, and never makes it to a player', async () => {
+    vi.useFakeTimers();
+    const { table, snapshot } = mountTable({ isHost: true, playerId: 'p-ada', snapshot: waiting });
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.value).toHaveLength(1);
+
+    snapshot.value = {
+      ...waiting,
+      players: waiting.players.map((seat) => ({ ...seat, voted: true })),
+    };
+    await flushPromises();
+    expect(toasts.value).toEqual([]);
+    table.unmount();
+
+    mountTable({ isHost: false, playerId: 'p-bob', snapshot: waiting });
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.value).toEqual([]);
   });
 });
