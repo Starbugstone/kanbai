@@ -50,6 +50,7 @@ const health = useApi();
 
 const hosts = ref<readonly HostUser[]>([]);
 const mode = ref<'real' | 'fake' | null>(null);
+const pokerUrl = ref<string | null>(null);
 const refreshError = shallowRef<ApiError | null>(null);
 /**
  * Bumped by Refresh: the current screen is mounted again, so it reads its data again. The key
@@ -78,7 +79,9 @@ async function loadUsers(): Promise<void> {
 
 async function loadHealth(): Promise<void> {
   const body = await health.call((api) => api.api.health.$get());
-  if (body !== undefined) mode.value = body.mode;
+  if (body === undefined) return;
+  mode.value = body.mode;
+  pokerUrl.value = body.pokerUrl;
 }
 
 function onRefreshed(): void {
@@ -127,6 +130,24 @@ onMounted(() => {
               </RouterLink>
             </li>
           </ul>
+        </div>
+        <div v-if="pokerUrl">
+          <p
+            class="m-0 mb-1 px-2.5 text-[11px] font-semibold tracking-wider text-text-muted uppercase"
+          >
+            Ceremonies
+          </p>
+          <a
+            :href="pokerUrl"
+            target="kanbai-poker"
+            rel="noopener"
+            data-testid="nav-poker"
+            class="flex items-center gap-2.5 rounded-control px-2.5 py-1.75 text-[13px] text-text-secondary no-underline hover:bg-surface-hover hover:text-text"
+          >
+            <AppIcon name="meeting" />
+            Scrum poker
+            <AppIcon name="external" :size="12" class="ml-auto text-text-muted" />
+          </a>
         </div>
       </nav>
     </aside>

@@ -64,7 +64,18 @@ describe('GET /api/health', () => {
     const { app } = appWith(await fakeServices());
     const response = await app.request(`${BASE}/api/health`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, name: 'KanbAI', mode: 'fake' });
+    expect(await response.json()).toEqual({
+      ok: true,
+      name: 'KanbAI',
+      mode: 'fake',
+      pokerUrl: null,
+    });
+  });
+
+  it('gives the scrum poker link it was started with', async () => {
+    const { app } = appWith(await fakeServices(), { pokerUrl: 'http://localhost:4343/#host=key' });
+    const response = await app.request(`${BASE}/api/health`);
+    expect(await response.json()).toMatchObject({ pokerUrl: 'http://localhost:4343/#host=key' });
   });
 
   it('answers on localhost too', async () => {

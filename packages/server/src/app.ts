@@ -30,6 +30,8 @@ export interface CreateAppOptions {
   readonly port?: number | (() => number);
   /** Receives the detail of unexpected errors. Default: stderr. */
   readonly log?: (message: string) => void;
+  /** Link to the scrum poker room, shown in the navigation. Left out: no link. */
+  readonly pokerUrl?: string;
 }
 
 /** The current user on one followed host, or why it could not be read. */
@@ -57,7 +59,14 @@ export function createApp(options: CreateAppOptions) {
   const log = options.log ?? ((message: string) => console.error(message));
 
   const api = new Hono()
-    .get('/health', (c) => c.json({ ok: true as const, name: PRODUCT_NAME, mode: services.mode }))
+    .get('/health', (c) =>
+      c.json({
+        ok: true as const,
+        name: PRODUCT_NAME,
+        mode: services.mode,
+        pokerUrl: options.pokerUrl ?? null,
+      }),
+    )
     .get('/me', async (c) => {
       const { repos } = await services.config.read();
       const hosts = new Map<string, { forge: ForgeKind; host: string }>();

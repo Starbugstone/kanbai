@@ -44,6 +44,7 @@ interface Run {
 async function run(
   argv: string[],
   serveRuntime: CliRuntime['serve'] = {},
+  extraEnv: Record<string, string> = {},
 ): Promise<Run & { server: RunningServer | undefined }> {
   let stdout = '';
   let stderr = '';
@@ -51,7 +52,7 @@ async function run(
   const code = await runCli(['serve', ...argv], {
     stdout: (text) => (stdout += text),
     stderr: (text) => (stderr += text),
-    env,
+    env: { ...env, ...extraEnv },
     cwd: dir,
     serve: {
       webDir,
@@ -96,7 +97,19 @@ describe('kanbai serve', () => {
     expect(await (await fetch(`${String(url)}/reports/3`)).text()).toBe(INDEX_HTML);
 
     const health = await fetch(`${String(url)}/api/health`);
-    expect(await health.json()).toEqual({ ok: true, name: 'KanbAI', mode: 'fake' });
+    expect(await health.json()).toEqual({ ok: true, name: 'KanbAI', mode: 'fake', pokerUrl: null });
+  });
+
+  it('gives the web app the scrum poker link of KANBAI_POKER_URL', async () => {
+    const result = await run(
+      ['--port', '0', '--no-open'],
+      {},
+      {
+        KANBAI_POKER_URL: ' http://localhost:4343/#host=key ',
+      },
+    );
+    const health = await fetch(`${String(result.server?.url)}/api/health`);
+    expect(await health.json()).toMatchObject({ pokerUrl: 'http://localhost:4343/#host=key' });
   });
 
   it('prints the URL, port and forge mode as JSON with --json', async () => {

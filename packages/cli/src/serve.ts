@@ -22,6 +22,8 @@ export interface ServeRuntime {
 export interface ServeOptions {
   readonly port: number;
   readonly open: boolean;
+  /** Link to the scrum poker room, shown in the web app's navigation. */
+  readonly pokerUrl?: string;
 }
 
 /**
@@ -56,7 +58,12 @@ export async function serve(
   try {
     // Loaded here only: the other commands call the services without the server code.
     const { startServer } = await import('@kanbai/server');
-    server = await startServer({ services, port: options.port, staticDir: webDir });
+    server = await startServer({
+      services,
+      port: options.port,
+      staticDir: webDir,
+      ...(options.pokerUrl === undefined ? {} : { pokerUrl: options.pokerUrl }),
+    });
   } catch (error) {
     throw portError(error, options.port) ?? error;
   }
