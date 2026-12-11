@@ -174,6 +174,27 @@ describe('poker app', () => {
     expect((await app.request(`${POKER}/api/host/tasks`)).status).toBe(403);
   });
 
+  it('lets only the facilitator remove a player, whose seat and token then stop counting', async () => {
+    const { room, send, host, join } = await setup();
+    await join('Ada');
+    const bobToken = await join('Bob');
+    const bob = room.snapshot().players.find((player) => player.name === 'Bob');
+    if (bob === undefined) throw new Error('Bob is not seated');
+
+    const refused = await send(
+      '/api/host/kick',
+      { playerId: bob.id },
+      { 'x-poker-player': bobToken },
+    );
+    expect(refused.status).toBe(403);
+    expect(room.snapshot().players.map((player) => player.name)).toEqual(['Ada', 'Bob']);
+
+    expect((await host('/api/host/kick', { playerId: bob.id })).status).toBe(204);
+    expect(room.snapshot().players.map((player) => player.name)).toEqual(['Ada']);
+    const vote = await send('/api/vote', { card: '5' }, { 'x-poker-player': bobToken });
+    expect((await errorOf(vote)).code).toBe('unknown-player');
+  });
+
   it('writes the decided estimate to the issue through KanbAI, then moves on', async () => {
     const { app, room, host, kanbaiTask } = await setup();
     const listed = await app.request(`${POKER}/api/host/tasks`, {

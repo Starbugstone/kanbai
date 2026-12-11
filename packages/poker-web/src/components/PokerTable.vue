@@ -215,9 +215,29 @@ onBeforeUnmount(() => {
   timers.forEach(clearTimeout);
 });
 
+// A seated player opens another seat to throw something; the facilitator also to remove its player.
+const canOpenSeat = (player: PlayerView) =>
+  !isMe(player) && (room.playerId.value !== null || room.isHost.value);
+
 function pickTarget(player: PlayerView) {
-  if (isMe(player) || room.playerId.value === null) return;
+  if (!canOpenSeat(player)) return;
   throwAt.value = throwAt.value?.id === player.id ? null : player;
+}
+
+async function removePlayer(player: PlayerView) {
+  throwAt.value = null;
+  if (!window.confirm(`Remove ${player.name} from the table? They can sit down again.`)) return;
+  if ((await room.host('POST', 'kick', { playerId: player.id })) !== null) {
+    toast(`${player.name} left the table.`);
+  }
+}
+
+function seatTitle(player: PlayerView): string {
+  if (isMe(player)) return 'You';
+  if (room.playerId.value === null) return `Remove ${player.name} from the table`;
+  return room.isHost.value
+    ? `Throw something at ${player.name}, or remove them`
+    : `Throw something at ${player.name}`;
 }
 
 async function throwAtTarget(item: Throwable) {
@@ -274,7 +294,12 @@ async function decide(points: number) {
         </Transition>
 
         <template v-if="!flipped">
-          <div v-if="timerLeft !== null" class="relative h-14 w-14">
+          <div
+            v-if="timerLeft !== null"
+            role="timer"
+            :aria-label="`Cards turn over in ${String(timerLeft)} seconds`"
+            class="relative h-14 w-14"
+          >
             <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90">
               <circle
                 cx="18"
@@ -442,9 +467,9 @@ async function decide(points: number) {
         class="pop-in relative flex flex-col items-center rounded-card px-1.5 py-0.5 transition-[transform,opacity,filter] duration-200"
         :class="[
           seat.player.online ? '' : 'opacity-40 grayscale',
-          isMe(seat.player) ? 'cursor-default' : 'cursor-pointer hover:scale-110',
+          canOpenSeat(seat.player) ? 'cursor-pointer hover:scale-110' : 'cursor-default',
         ]"
-        :title="isMe(seat.player) ? 'You' : `Throw something at ${seat.player.name}`"
+        :title="seatTitle(seat.player)"
         @click="pickTarget(seat.player)"
       >
         <span class="relative block" :class="bouncing.has(seat.player.id) ? 'bounce' : ''">
@@ -478,22 +503,40 @@ async function decide(points: number) {
 
       <div
         v-if="throwAt?.id === seat.player.id"
-        class="pop-in absolute top-full z-20 mt-1 flex gap-1 rounded-full border border-border bg-surface p-1 shadow-popover"
+        class="pop-in absolute top-full z-20 mt-1 flex items-center gap-1 rounded-full border border-border bg-surface p-1 shadow-popover"
         role="group"
-        :aria-label="`Throw something at ${seat.player.name}`"
+        :aria-label="seatTitle(seat.player)"
       >
-        <button
-          v-for="item in THROWABLES"
-          :key="item"
-          type="button"
-          :data-throw="item"
-          class="icon-button h-9 w-9"
-          :title="THROW_LABELS[item]"
-          :aria-label="THROW_LABELS[item]"
-          @click="throwAtTarget(item)"
-        >
-          <ArtImage kind="throwables" :name="item" :size="26" decorative />
-        </button>
+        <template v-if="room.playerId.value !== null">
+          <button
+            v-for="item in THROWABLES"
+            :key="item"
+            type="button"
+            :data-throw="item"
+            class="icon-button h-9 w-9"
+            :title="THROW_LABELS[item]"
+            :aria-label="THROW_LABELS[item]"
+            @click="throwAtTarget(item)"
+          >
+            <ArtImage kind="throwables" :name="item" :size="26" decorative />
+          </button>
+        </template>
+        <template v-if="room.isHost.value">
+          <span
+            v-if="room.playerId.value !== null"
+            class="mx-0.5 h-6 w-px bg-border"
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            data-remove-player
+            class="h-9 cursor-pointer rounded-full px-3 text-xs font-semibold whitespace-nowrap text-danger-text hover:bg-danger-soft"
+            :title="`Remove ${seat.player.name} from the table`"
+            @click="removePlayer(seat.player)"
+          >
+            Remove
+          </button>
+        </template>
       </div>
     </div>
   </section>
