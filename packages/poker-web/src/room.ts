@@ -54,6 +54,8 @@ export function createRoom() {
   const reactionListeners = new Set<(reaction: Reaction) => void>();
   const emoteListeners = new Set<(emote: Emote) => void>();
   let events: EventSource | null = null;
+  // True while this browser leaves by itself: a seat removed otherwise was the facilitator's doing.
+  let leaving = false;
 
   const me = computed<PlayerView | null>(
     () => snapshot.value?.players.find((player) => player.id === playerId.value) ?? null,
@@ -92,7 +94,13 @@ export function createRoom() {
       if (token.value !== null && !next.players.some((player) => player.id === playerId.value)) {
         token.value = null;
         playerId.value = null;
-        toast(next.open ? 'You left the table.' : 'The facilitator ended the session.');
+        toast(
+          !next.open
+            ? 'The facilitator ended the session.'
+            : leaving
+              ? 'You left the table.'
+              : 'The facilitator removed you from the table.',
+        );
       }
     });
     source.addEventListener('details', (event) => {
@@ -130,7 +138,9 @@ export function createRoom() {
   }
 
   async function leave(): Promise<void> {
+    leaving = true;
     await api('POST', '/api/leave', { credentials: credentials() }).catch(() => undefined);
+    leaving = false;
     token.value = null;
     playerId.value = null;
     connect();
