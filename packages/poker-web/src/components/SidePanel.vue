@@ -2,6 +2,7 @@
 import { MAX_QUEUED_AT_ONCE, type TaskSummary } from '@kanbai/poker-server/protocol';
 import { computed, onMounted, ref, watch } from 'vue';
 import { pointsLabel } from '../cards.js';
+import { tasksToQueue } from '../queueing.js';
 import { useRoom } from '../room.js';
 import { toast } from '../toasts.js';
 import ArtImage from './ArtImage.vue';
@@ -85,11 +86,10 @@ function toggle(taskRef: string) {
 }
 
 async function queueSelected() {
-  const chosen = shown.value.filter((task) => selected.value.has(task.ref));
-  const toQueue = (chosen.length > 0 ? chosen : shown.value).slice(0, MAX_QUEUED_AT_ONCE);
+  const { tasks: toQueue, trimmed } = tasksToQueue(shown.value, selected.value);
   if (toQueue.length === 0) return;
   const queued = await room.host('POST', 'queue', { tasks: toQueue });
-  if (queued !== null && toQueue.length < Math.max(chosen.length, shown.value.length)) {
+  if (queued !== null && trimmed) {
     toast(`Queued the first ${String(MAX_QUEUED_AT_ONCE)} tasks.`);
   }
   selected.value = new Set();
