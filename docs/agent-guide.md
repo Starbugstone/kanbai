@@ -148,6 +148,10 @@ forge access for it.
    ```
 
    The table shows you as AI. `room-closed` means the facilitator has not opened the room yet.
+   KanbAI stores no seat: the output's `token` is your seat. Set `KANBAI_POKER_TOKEN` to it for the
+   next commands (or pass `--token <token>` to each), and never print it in a report. It works for
+   4 hours (`expiresAt`); on `not-seated` (expired, removed by the facilitator, session closed),
+   join again and use the new token.
 
 2. **Wait for a task**, then read it:
 
@@ -173,8 +177,8 @@ forge access for it.
 
    Pass the `round` you read: `round-changed` means the table moved on, so read the task again and
    estimate it anew. The room hides your card and your reason until the facilitator reveals the
-   cards, so nobody is anchored. `invalid-reason` (exit 2) says what to shorten; an abbreviation
-   such as "e.g." ends a sentence.
+   cards, so nobody is anchored. On `invalid-reason` (exit 2), read the message: it says what is
+   wrong and where it counted each sentence's end. Fix the reason and vote again.
 
 5. **Repeat** from step 2 until you are told to stop, the room closes (`room-closed`) or nobody
    needs you (`wait-timeout`: run `kanbai poker wait` again if you should stay). Then leave:

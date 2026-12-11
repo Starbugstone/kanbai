@@ -94,8 +94,24 @@ describe('reasonProblem', () => {
   it('refuses an empty explanation, a third sentence and a long one, saying why', () => {
     expect(reasonProblem('  \n ')).toMatch(/Explain the card/);
     expect(reasonProblem('I chose 5. It is small. Tests exist.')).toMatch(
-      /2 sentences at most \(it has 3\)/,
+      /^Keep the explanation to 2 sentences at most: it has 3, ending at "I chose 5\.", "It is small\.", "Tests exist\."\./,
     );
     expect(reasonProblem('a'.repeat(MAX_REASON_LENGTH + 1))).toMatch(/400 characters at most/);
+  });
+
+  it('shows where an abbreviation cut a sentence, so the writer can fix it', () => {
+    const problem = reasonProblem(
+      '5 SP: two screens change, e.g. the export dialog. The CSV encoding is the main risk.',
+    );
+
+    expect(problem).toContain('it has 3, ending at "…two screens change, e.g."');
+    expect(problem).toContain(
+      'an abbreviation such as "e.g." ends one too: write it out or rephrase',
+    );
+    expect(
+      reasonProblem(
+        '5 SP: two screens change, for example the export dialog. The CSV encoding is the main risk.',
+      ),
+    ).toBeNull();
   });
 });
