@@ -73,8 +73,12 @@ export default defineConfig(
     },
   },
   {
+    files: ['packages/poker-web/src/**'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: ['**/*.{js,ts}'],
-    ignores: ['packages/web/src/**'],
+    ignores: ['packages/web/src/**', 'packages/poker-web/src/**'],
     languageOptions: { globals: globals.node },
   },
   {

@@ -1,0 +1,284 @@
+import { formatIssueBody, type FakeForgeSeed, type UserConfig } from '@kanbai/core';
+import { createServices } from '@kanbai/forges';
+import { createApp } from '@kanbai/server';
+import { describe, expect, it, vi } from 'vitest';
+import { createPokerApp } from './app.js';
+import { createKanbaiClient } from './kanbai.js';
+import type { ErrorBody, JoinResponse, RoomSnapshot, TaskSummary } from './protocol.js';
+import { Room } from './room.js';
+
+const KANBAI = 'http://127.0.0.1:4242';
+const POKER = 'http://192.168.1.20:4343';
+const HOST_KEY = 'secret-host-key';
+
+const SEED: FakeForgeSeed = {
+  forge: 'github',
+  host: 'github.com',
+  currentUser: { login: 'me', name: 'Me', avatarUrl: 'https://example.com/me.png' },
+  repos: [
+    {
+      path: 'acme/api',
+      files: {
+        '.kanbai.yaml': 'version: 1\ntypes:\n  feature-development: { storyPoints: required }\n',
+      },
+      issues: [
+        {
+          number: 1,
+          title: 'Export the report',
+          body: formatIssueBody({ description: 'Context.', definitionOfDone: ['It exports'] }),
+          labels: ['type:feature-development'],
+          createdAt: '2026-11-01T09:00:00Z',
+        },
+      ],
+    },
+  ],
+};
+
+async function setup() {
+  let config: UserConfig = {
+    version: 1,
+    repos: [{ forge: 'github', host: 'github.com', path: 'acme/api' }],
+  };
+  const services = await createServices({
+    forge: 'fake',
+    seed: SEED,
+    env: {},
+    config: {
+      read: () => Promise.resolve(config),
+      write: (next) => {
+        config = next;
+        return Promise.resolve();
+      },
+    },
+  });
+  const kanbaiApp = createApp({ services, log: () => undefined });
+  const kanbai = createKanbaiClient({
+    baseUrl: KANBAI,
+    fetch: (input, init) => Promise.resolve(kanbaiApp.request(input, init)),
+  });
+  const room = new Room();
+  room.open('Refinement');
+  const app = createPokerApp({ room, kanbai, hostKey: HOST_KEY });
+
+  const send = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    Promise.resolve(
+      app.request(`${POKER}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      }),
+    );
+  const host = (path: string, body: unknown = {}) => send(path, body, { 'x-poker-host': HOST_KEY });
+  const join = async (name: string) =>
+    ((await (await send('/api/join', { name })).json()) as JoinResponse).token;
+  const kanbaiTask = async () => {
+    const response = await kanbaiApp.request(`${KANBAI}/api/tasks/github.com/acme/api/1`);
+    return (
+      (await response.json()) as {
+        task: {
+          title: string;
+          estimate: number | null;
+          priority: string;
+          definitionOfDone: { text: string | null };
+        };
+      }
+    ).task;
+  };
+  return { app, room, send, host, join, kanbaiTask };
+}
+
+const TASK = {
+  ref: 'acme/api#1',
+  host: 'github.com',
+  path: 'acme/api',
+  number: 1,
+  title: 'Export the report',
+  url: 'https://github.com/acme/api/issues/1',
+  type: 'feature-development',
+  priority: 'normal',
+  estimate: null,
+  missingStoryPoints: true,
+};
+
+async function errorOf(response: Response): Promise<ErrorBody['error']> {
+  return ((await response.json()) as ErrorBody).error;
+}
+
+describe('poker app', () => {
+  it('lets a player join and vote, and keeps the card hidden', async () => {
+    const { app, send, join } = await setup();
+    const token = await join('Ada');
+
+    expect((await send('/api/vote', { card: '5' }, { 'x-poker-player': token })).status).toBe(204);
+
+    const snapshot = (await (await app.request(`${POKER}/api/state`)).json()) as RoomSnapshot;
+    expect(snapshot.players).toMatchObject([{ name: 'Ada', voted: true, card: null }]);
+  });
+
+  it('refuses a vote from a token the room does not know, and a card off the deck', async () => {
+    const { send, join } = await setup();
+    const token = await join('Ada');
+
+    const unknown = await send('/api/vote', { card: '5' }, { 'x-poker-player': 'nope' });
+    expect(unknown.status).toBe(401);
+    expect((await errorOf(unknown)).code).toBe('unknown-player');
+    const offDeck = await send('/api/vote', { card: '4' }, { 'x-poker-player': token });
+    expect(offDeck.status).toBe(400);
+  });
+
+  it('keeps the facilitator actions behind the host key', async () => {
+    const { app, send } = await setup();
+
+    const refused = await send('/api/host/reveal', {}, { 'x-poker-host': 'guess' });
+    expect(refused.status).toBe(403);
+    expect((await errorOf(refused)).code).toBe('not-host');
+    expect((await app.request(`${POKER}/api/host/tasks`)).status).toBe(403);
+  });
+
+  it('writes the decided estimate to the issue through KanbAI, then moves on', async () => {
+    const { app, room, host, kanbaiTask } = await setup();
+    const listed = await app.request(`${POKER}/api/host/tasks`, {
+      headers: { 'x-poker-host': HOST_KEY },
+    });
+    const { tasks } = (await listed.json()) as { tasks: TaskSummary[] };
+    expect(tasks.map((t) => [t.ref, t.estimate, t.missingStoryPoints])).toEqual([
+      ['acme/api#1', null, true],
+    ]);
+
+    expect((await host('/api/host/queue', { tasks })).status).toBe(204);
+    expect(room.snapshot().task?.ref).toBe('acme/api#1');
+    const decided = await host('/api/host/decide', { points: 5 });
+
+    expect(decided.status).toBe(200);
+    expect((await kanbaiTask()).estimate).toBe(5);
+    expect(room.snapshot()).toMatchObject({
+      task: null,
+      decisions: [{ points: 5, task: { ref: 'acme/api#1', estimate: 5 } }],
+    });
+  });
+
+  it('passes on what KanbAI refuses, and needs a task to decide', async () => {
+    const { host, room, kanbaiTask } = await setup();
+
+    const noTask = await host('/api/host/decide', { points: 3 });
+    expect(noTask.status).toBe(409);
+    expect((await errorOf(noTask)).code).toBe('no-task');
+
+    room.startTask({
+      ref: 'acme/web#1',
+      host: 'github.com',
+      path: 'acme/web',
+      number: 1,
+      title: 'Not followed',
+      url: 'https://github.com/acme/web/issues/1',
+      type: 'feature-development',
+      priority: 'normal',
+      estimate: null,
+      missingStoryPoints: true,
+    });
+    const refused = await host('/api/host/decide', { points: 3 });
+    expect(refused.status).toBe(422);
+    expect((await errorOf(refused)).code).toBe('not-followed');
+    expect((await kanbaiTask()).estimate).toBeNull();
+    expect(room.snapshot()).toMatchObject({ task: { ref: 'acme/web#1' }, decisions: [] });
+  });
+
+  it('streams the room: who you are, then its state', async () => {
+    const { app, join } = await setup();
+    const token = await join('Ada');
+    const controller = new AbortController();
+
+    const response = await app.request(`${POKER}/api/events?token=${token}`, {
+      signal: controller.signal,
+    });
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes('event: state')) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += decoder.decode(chunk.value);
+    }
+    controller.abort();
+
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(text).toContain('event: hello\ndata: {"playerId":"p1"}');
+    expect(text).toMatch(/event: state\ndata: .*"name":"Ada","avatar":"[^"]+","online":true/);
+  });
+
+  it('lets players in only once the facilitator opened the room', async () => {
+    const { room, send, host } = await setup();
+    room.close();
+
+    const closed = await send('/api/join', { name: 'Ada' });
+    expect(closed.status).toBe(409);
+    expect((await errorOf(closed)).code).toBe('room-closed');
+    expect((await send('/api/host/open', { name: 'Sprint 12' })).status).toBe(403);
+
+    expect((await host('/api/host/open', { name: 'Sprint 12' })).status).toBe(204);
+    expect((await send('/api/join', { name: 'Ada' })).status).toBe(200);
+    expect(room.snapshot()).toMatchObject({ open: true, name: 'Sprint 12' });
+  });
+
+  it('reads the issue of the current task for everyone, with the types the host can pick', async () => {
+    const { room, host } = await setup();
+
+    await host('/api/host/task', { task: TASK });
+
+    await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
+    expect(room.currentDetails()).toMatchObject({
+      ref: 'acme/api#1',
+      error: null,
+      details: {
+        title: 'Export the report',
+        description: 'Context.',
+        definitionOfDone: '- [ ] It exports',
+        types: ['feature-development'],
+      },
+    });
+  });
+
+  it('lets the host edit the issue, and shows everyone the result', async () => {
+    const { room, host, kanbaiTask } = await setup();
+    await host('/api/host/task', { task: TASK });
+    await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
+
+    const edited = await host('/api/host/details', {
+      title: 'Export the report as PDF',
+      definitionOfDone: '- [ ] It exports\n\nA PDF opens',
+      priority: 'high',
+      base: {
+        title: 'Export the report',
+        description: 'Context.',
+        definitionOfDone: '- [ ] It exports',
+      },
+    });
+
+    expect(edited.status).toBe(204);
+    expect(await kanbaiTask()).toMatchObject({
+      title: 'Export the report as PDF',
+      priority: 'high',
+      definitionOfDone: { text: '- [ ] It exports\n- [ ] A PDF opens' },
+    });
+    expect(room.currentDetails()?.details).toMatchObject({ title: 'Export the report as PDF' });
+    expect(room.snapshot().task).toMatchObject({
+      title: 'Export the report as PDF',
+      priority: 'high',
+    });
+  });
+
+  it('refuses an edit over a change made on the forge since', async () => {
+    const { room, host, kanbaiTask } = await setup();
+    await host('/api/host/task', { task: TASK });
+    await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
+
+    const refused = await host('/api/host/details', {
+      title: 'Mine',
+      base: { title: 'An older title', description: 'Context.', definitionOfDone: null },
+    });
+
+    expect(refused.status).toBe(422);
+    expect((await errorOf(refused)).code).toBe('content-changed');
+    expect((await kanbaiTask()).title).toBe('Export the report');
+  });
+});

@@ -1,0 +1,218 @@
+import { describe, expect, it } from 'vitest';
+import type { RoomSnapshot, TaskSummary } from './protocol.js';
+import { Room, type RoomEvent } from './room.js';
+
+function task(number: number): TaskSummary {
+  return {
+    ref: `acme/api#${String(number)}`,
+    host: 'github.com',
+    path: 'acme/api',
+    number,
+    title: `Task ${String(number)}`,
+    url: `https://github.com/acme/api/issues/${String(number)}`,
+    type: 'feature-development',
+    priority: 'normal',
+    estimate: null,
+    missingStoryPoints: true,
+  };
+}
+
+function setup(options: { autoReveal?: boolean } = {}) {
+  let now = 0;
+  let tokens = 0;
+  const scheduled: { run: () => void; at: number; cancelled: boolean }[] = [];
+  const room = new Room({
+    now: () => now,
+    randomToken: () => `t${String(++tokens)}`,
+    schedule: (run, ms) => {
+      const entry = { run, at: now + ms, cancelled: false };
+      scheduled.push(entry);
+      return () => (entry.cancelled = true);
+    },
+  });
+  room.open('Refinement');
+  if (options.autoReveal === false) room.setAutoReveal(false);
+  const events: RoomEvent[] = [];
+  room.subscribe((event) => events.push(event));
+  const join = (name: string) => {
+    const { token } = room.join(name);
+    room.connect(token);
+    return token;
+  };
+  const last = (): RoomSnapshot => room.snapshot();
+  const tick = (ms: number) => {
+    now += ms;
+    for (const entry of scheduled) {
+      if (!entry.cancelled && entry.at <= now) {
+        entry.cancelled = true;
+        entry.run();
+      }
+    }
+  };
+  return { room, events, join, last, tick };
+}
+
+describe('Room', () => {
+  it('hides the cards until they are revealed', () => {
+    const { room, join, last } = setup({ autoReveal: false });
+    const ada = join('Ada');
+    join('Bob');
+
+    room.vote(ada, '5');
+
+    expect(last().players.map((p) => [p.name, p.voted, p.card])).toEqual([
+      ['Ada', true, null],
+      ['Bob', false, null],
+    ]);
+    room.reveal();
+    expect(last().players.map((p) => p.card)).toEqual(['5', null]);
+  });
+
+  it('reveals by itself once every online voter has played', () => {
+    const { room, join, last } = setup();
+    const ada = join('Ada');
+    const bob = join('Bob');
+    room.join('Offline Olga');
+
+    room.vote(ada, '3');
+    expect(last().phase).toBe('voting');
+    room.vote(bob, 'coffee');
+
+    expect(last().phase).toBe('revealed');
+  });
+
+  it('does not auto-reveal a lone voter, nor wait for spectators', () => {
+    const { room, join, last } = setup();
+    const ada = join('Ada');
+    room.vote(ada, '3');
+    expect(last().phase).toBe('voting');
+
+    const sam = join('Sam');
+    room.updateProfile(sam, { spectator: true });
+    expect(last().phase).toBe('voting');
+    expect(() => room.vote(sam, '1')).toThrow('Spectators do not vote.');
+  });
+
+  it('locks the votes once revealed, and clears them on a revote', () => {
+    const { room, join, last } = setup({ autoReveal: false });
+    const ada = join('Ada');
+    room.vote(ada, '8');
+    room.reveal();
+
+    expect(() => room.vote(ada, '1')).toThrow('wait for the next round');
+    const round = last().round;
+    room.revote();
+    expect(last()).toMatchObject({ phase: 'voting', round: round + 1 });
+    expect(last().players[0]?.voted).toBe(false);
+  });
+
+  it('starts the first queued task, then the next one once decided', () => {
+    const { room, last } = setup();
+    room.enqueue([task(1), task(2), task(1)]);
+
+    expect(last().task?.ref).toBe('acme/api#1');
+    expect(last().queue.map((t) => t.ref)).toEqual(['acme/api#2']);
+
+    room.recordDecision(task(1), 5);
+
+    expect(last().task?.ref).toBe('acme/api#2');
+    expect(last().queue).toEqual([]);
+    expect(last().decisions[0]).toMatchObject({
+      points: 5,
+      task: { ref: 'acme/api#1', estimate: 5 },
+    });
+  });
+
+  it('throws reactions to players, within a rate limit', () => {
+    const { room, events, join, last, tick } = setup();
+    const ada = join('Ada');
+    join('Bob');
+    const bobId = last().players[1]?.id ?? '';
+
+    for (let i = 0; i < 6; i++) room.react(ada, bobId, '🍅');
+    expect(() => room.react(ada, bobId, '🍅')).toThrow('Easy there');
+    tick(2_000);
+    room.react(ada, bobId, '🎯');
+
+    expect(events.filter((event) => event.type === 'reaction')).toHaveLength(7);
+    expect(() => room.react(ada, 'nobody', '🍅')).toThrow('left the room');
+  });
+
+  it('prunes players offline for too long, and keeps the connected ones', () => {
+    const { room, join, last, tick } = setup();
+    join('Ada');
+    const { token } = room.join('Ghost');
+    const disconnect = room.connect(token);
+    disconnect();
+
+    tick(61_000);
+    room.prune(60_000);
+
+    expect(last().players.map((p) => p.name)).toEqual(['Ada']);
+  });
+
+  it('lets nobody in before the facilitator opens it, and sends everyone away on close', () => {
+    const room = new Room();
+    expect(() => room.join('Ada')).toThrow('has not opened the room');
+
+    room.open('  Sprint 12   refinement ');
+    const { token } = room.join('Ada');
+    room.enqueue([task(1)]);
+    expect(room.snapshot()).toMatchObject({ open: true, name: 'Sprint 12 refinement' });
+
+    room.close();
+    expect(room.snapshot()).toMatchObject({ open: false, name: null, players: [], task: null });
+    expect(room.playerIdOf(token)).toBeNull();
+  });
+
+  it('reveals when the timer runs out, and drops the timer on an early reveal', () => {
+    const { room, join, last, tick } = setup({ autoReveal: false });
+    join('Ada');
+
+    room.startTimer(30);
+    expect(last().timerEndsAt).toBe(new Date(30_000).toISOString());
+    tick(29_000);
+    expect(last().phase).toBe('voting');
+    tick(1_000);
+    expect(last()).toMatchObject({ phase: 'revealed', timerEndsAt: null });
+
+    room.revote();
+    room.startTimer(60);
+    room.reveal();
+    room.revote();
+    tick(60_000);
+    expect(last().phase).toBe('voting');
+  });
+
+  it('scores the players whose card became the final decision', () => {
+    const { room, join, last } = setup();
+    const ada = join('Ada');
+    const bob = join('Bob');
+    room.startTask(task(1));
+    room.vote(ada, '5');
+    room.vote(bob, '8');
+
+    room.recordDecision(task(1), 5);
+
+    expect(last().players.map((p) => [p.name, p.hits])).toEqual([
+      ['Ada', 1],
+      ['Bob', 0],
+    ]);
+  });
+
+  it('shares emotes with the same rate limit as reactions', () => {
+    const { room, events, join } = setup();
+    const ada = join('Ada');
+
+    for (let i = 0; i < 6; i++) room.emote(ada, '👏');
+    expect(() => room.emote(ada, '🔥')).toThrow('Easy there');
+    expect(events.filter((event) => event.type === 'emote')).toHaveLength(6);
+  });
+
+  it('refuses a blank name, and trims long ones', () => {
+    const { room, last } = setup();
+    expect(() => room.join('   ')).toThrow('Pick a name.');
+    room.join(`  ${'x'.repeat(40)}  `);
+    expect(last().players[0]?.name).toHaveLength(24);
+  });
+});

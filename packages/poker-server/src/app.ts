@@ -1,0 +1,361 @@
+import { timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { zValidator } from '@hono/zod-validator';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { streamSSE } from 'hono/streaming';
+import { z, ZodError, type ZodType } from 'zod';
+import { KanbaiError, type KanbaiClient } from './kanbai.js';
+import {
+  AVATARS,
+  DECK,
+  EMOTES,
+  MAX_ROOM_NAME_LENGTH,
+  PRIORITIES,
+  THROWABLES,
+  TIMER_SECONDS,
+  type ErrorBody,
+  type JoinResponse,
+  type TaskSummary,
+} from './protocol.js';
+import { RoomRefusal, type Room, type RoomEvent } from './room.js';
+
+export interface PokerAppOptions {
+  readonly room: Room;
+  readonly kanbai: KanbaiClient;
+  /** Secret of the facilitator link: only it picks tasks, reveals and writes estimates. */
+  readonly hostKey: string;
+  /** The link the team opens, shown to the facilitator to share. */
+  readonly teamUrl?: string | null;
+  readonly staticDir?: string;
+}
+
+const PLAYER_HEADER = 'x-poker-player';
+const HOST_HEADER = 'x-poker-host';
+const HEARTBEAT_MS = 20_000;
+
+const taskSchema = z.object({
+  ref: z.string().min(1).max(300),
+  host: z.string().regex(/^[a-z0-9.-]+(:\d{1,5})?$/i),
+  path: z.string().regex(/^[\w.-]+(\/[\w.-]+)+$/),
+  number: z.number().int().positive(),
+  title: z.string().max(1000),
+  url: z.url(),
+  type: z.string().nullable(),
+  priority: z.string(),
+  estimate: z.number().nullable(),
+  missingStoryPoints: z.boolean(),
+});
+
+const nameSchema = z.string().min(1).max(60);
+const editSchema = z.object({
+  title: z.string().max(1000).optional(),
+  description: z.string().max(100_000).optional(),
+  definitionOfDone: z.string().max(20_000).optional(),
+  type: z.string().max(100).optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  base: z.object({
+    title: z.string(),
+    description: z.string(),
+    definitionOfDone: z.string().nullable(),
+  }),
+});
+
+function summaryOf(task: TaskSummary): TaskSummary {
+  const { ref, host, path, number, title, url, type, priority, estimate, missingStoryPoints } =
+    task;
+  return { ref, host, path, number, title, url, type, priority, estimate, missingStoryPoints };
+}
+
+function eventData(event: RoomEvent): unknown {
+  switch (event.type) {
+    case 'state':
+      return event.snapshot;
+    case 'reaction':
+      return event.reaction;
+    case 'emote':
+      return event.emote;
+    case 'details':
+      return event.details;
+  }
+}
+const avatarSchema = z.enum(AVATARS);
+
+function json<T extends ZodType>(schema: T) {
+  return zValidator('json', schema, (result, c) => {
+    if (!result.success)
+      return errorResponse(c, 400, 'invalid-request', 'The request does not match.');
+  });
+}
+
+function errorResponse(
+  c: Context,
+  status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502,
+  code: string,
+  message: string,
+) {
+  return c.json<ErrorBody>({ error: { code, message } }, status);
+}
+
+export function createPokerApp(options: PokerAppOptions) {
+  const { room, kanbai } = options;
+  const hostKey = Buffer.from(options.hostKey);
+  let deciding = false;
+  let detailsRef: string | null = null;
+
+  async function loadDetails(): Promise<void> {
+    const task = room.currentTask();
+    if (task === null) {
+      room.setDetails(null);
+      return;
+    }
+    room.setDetails({ ref: task.ref, details: null, loading: true, error: null });
+    try {
+      const details = await kanbai.getTaskDetails(task);
+      if (room.currentTask()?.ref !== task.ref) return;
+      room.updateTask(summaryOf(details));
+      room.setDetails({ ref: task.ref, details, loading: false, error: null });
+    } catch (error) {
+      if (room.currentTask()?.ref !== task.ref) return;
+      const message = error instanceof KanbaiError ? error.message : 'The issue could not be read.';
+      room.setDetails({ ref: task.ref, details: null, loading: false, error: message });
+    }
+  }
+
+  room.subscribe((event) => {
+    if (event.type !== 'state') return;
+    const ref = event.snapshot.task?.ref ?? null;
+    if (ref === detailsRef) return;
+    detailsRef = ref;
+    void loadDetails();
+  });
+
+  const playerToken = (c: Context) => c.req.header(PLAYER_HEADER) ?? '';
+
+  const hostOnly: MiddlewareHandler = async (c, next) => {
+    const given = Buffer.from(c.req.header(HOST_HEADER) ?? '');
+    if (given.length !== hostKey.length || !timingSafeEqual(given, hostKey)) {
+      return errorResponse(c, 403, 'not-host', 'Only the facilitator link can do that.');
+    }
+    await next();
+  };
+
+  const app = new Hono()
+    .onError((error, c) => {
+      if (error instanceof RoomRefusal) {
+        const status =
+          error.code === 'unknown-player' ? 401 : error.code === 'slow-down' ? 429 : 409;
+        return errorResponse(c, status, error.code, error.message);
+      }
+      if (error instanceof KanbaiError) {
+        const status = error.status >= 400 && error.status < 500 ? 422 : 502;
+        return errorResponse(c, status, error.code, error.message);
+      }
+      if (error instanceof ZodError) {
+        return errorResponse(c, 502, 'kanbai-error', 'KanbAI answered something unexpected.');
+      }
+      console.error(error);
+      return errorResponse(c, 500, 'internal-error', 'Something went wrong.');
+    })
+    .get('/api/health', (c) => c.json({ ok: true }))
+    .get('/api/state', (c) => c.json(room.snapshot()))
+    .post(
+      '/api/join',
+      json(z.object({ name: nameSchema, avatar: avatarSchema.optional() })),
+      (c) => {
+        const { name, avatar } = c.req.valid('json');
+        return c.json<JoinResponse>(room.join(name, avatar));
+      },
+    )
+    .get('/api/events', (c) => {
+      const token = c.req.query('token') ?? '';
+      return streamSSE(c, async (stream) => {
+        const send = (event: RoomEvent) =>
+          void stream
+            .writeSSE({ event: event.type, data: JSON.stringify(eventData(event)) })
+            .catch(() => undefined);
+        await stream.writeSSE({
+          event: 'hello',
+          data: JSON.stringify({ playerId: room.playerIdOf(token) }),
+        });
+        const unsubscribe = room.subscribe(send);
+        const disconnect = room.connect(token);
+        send({ type: 'state', snapshot: room.snapshot() });
+        send({ type: 'details', details: room.currentDetails() });
+        const heartbeat = setInterval(
+          () => void stream.write(': ping\n\n').catch(() => undefined),
+          HEARTBEAT_MS,
+        );
+        await new Promise<void>((resolve) => stream.onAbort(resolve));
+        clearInterval(heartbeat);
+        unsubscribe();
+        disconnect();
+      });
+    })
+    .post(
+      '/api/profile',
+      json(
+        z.object({
+          name: nameSchema.optional(),
+          avatar: avatarSchema.optional(),
+          spectator: z.boolean().optional(),
+        }),
+      ),
+      (c) => {
+        room.updateProfile(playerToken(c), c.req.valid('json'));
+        return c.body(null, 204);
+      },
+    )
+    .post('/api/vote', json(z.object({ card: z.enum(DECK).nullable() })), (c) => {
+      room.vote(playerToken(c), c.req.valid('json').card);
+      return c.body(null, 204);
+    })
+    .post(
+      '/api/react',
+      json(z.object({ to: z.string().max(20), emoji: z.enum(THROWABLES) })),
+      (c) => {
+        const { to, emoji } = c.req.valid('json');
+        room.react(playerToken(c), to, emoji);
+        return c.body(null, 204);
+      },
+    )
+    .post('/api/emote', json(z.object({ emoji: z.enum(EMOTES) })), (c) => {
+      room.emote(playerToken(c), c.req.valid('json').emoji);
+      return c.body(null, 204);
+    })
+    .post('/api/leave', (c) => {
+      room.leave(playerToken(c));
+      return c.body(null, 204);
+    })
+    .use('/api/host/*', hostOnly)
+    .get('/api/host/check', (c) => c.body(null, 204))
+    .get('/api/host/info', (c) => c.json({ teamUrl: options.teamUrl ?? null }))
+    .get('/api/host/tasks', async (c) => c.json({ tasks: await kanbai.listTasks() }))
+    .post(
+      '/api/host/open',
+      json(
+        z.object({
+          name: z
+            .string()
+            .min(1)
+            .max(MAX_ROOM_NAME_LENGTH * 2),
+        }),
+      ),
+      (c) => {
+        room.open(c.req.valid('json').name);
+        return c.body(null, 204);
+      },
+    )
+    .post('/api/host/close', (c) => {
+      room.close();
+      return c.body(null, 204);
+    })
+    .post(
+      '/api/host/timer',
+      json(z.object({ seconds: z.union(TIMER_SECONDS.map((seconds) => z.literal(seconds))) })),
+      (c) => {
+        room.startTimer(c.req.valid('json').seconds);
+        return c.body(null, 204);
+      },
+    )
+    .post('/api/host/details', json(editSchema), async (c) => {
+      const task = room.currentTask();
+      if (task === null) {
+        return errorResponse(c, 409, 'no-task', 'Pick a task first.');
+      }
+      const edit = c.req.valid('json');
+      const definitionOfDone = edit.definitionOfDone
+        ?.split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+      try {
+        if (
+          edit.title !== undefined ||
+          edit.description !== undefined ||
+          definitionOfDone !== undefined
+        ) {
+          await kanbai.editContent(task, {
+            title: edit.title,
+            description: edit.description,
+            definitionOfDone,
+            base: edit.base,
+          });
+        }
+        if (edit.type !== undefined) await kanbai.setType(task, edit.type);
+        if (edit.priority !== undefined) await kanbai.setPriority(task, edit.priority);
+      } finally {
+        await loadDetails();
+      }
+      return c.body(null, 204);
+    })
+    .post('/api/host/task', json(z.object({ task: taskSchema.nullable() })), (c) => {
+      room.startTask(c.req.valid('json').task);
+      return c.body(null, 204);
+    })
+    .post('/api/host/queue', json(z.object({ tasks: z.array(taskSchema).max(200) })), (c) => {
+      room.enqueue(c.req.valid('json').tasks);
+      return c.body(null, 204);
+    })
+    .post('/api/host/queue/remove', json(z.object({ ref: z.string() })), (c) => {
+      room.dequeue(c.req.valid('json').ref);
+      return c.body(null, 204);
+    })
+    .post('/api/host/reveal', (c) => {
+      room.reveal();
+      return c.body(null, 204);
+    })
+    .post('/api/host/revote', (c) => {
+      room.revote();
+      return c.body(null, 204);
+    })
+    .post('/api/host/next', (c) => {
+      room.next();
+      return c.body(null, 204);
+    })
+    .post('/api/host/settings', json(z.object({ autoReveal: z.boolean() })), (c) => {
+      room.setAutoReveal(c.req.valid('json').autoReveal);
+      return c.body(null, 204);
+    })
+    .post('/api/host/kick', json(z.object({ playerId: z.string() })), (c) => {
+      room.kick(c.req.valid('json').playerId);
+      return c.body(null, 204);
+    })
+    .post(
+      '/api/host/decide',
+      json(z.object({ points: z.number().min(0).max(1000) })),
+      async (c) => {
+        const task = room.currentTask();
+        if (task === null) {
+          return errorResponse(c, 409, 'no-task', 'Pick a task before deciding.');
+        }
+        if (deciding) {
+          return errorResponse(c, 409, 'deciding', 'The estimate is being written.');
+        }
+        deciding = true;
+        try {
+          const { points } = c.req.valid('json');
+          const written = await kanbai.setStoryPoints(task, points);
+          room.recordDecision(written, points);
+          return c.json({ task: written });
+        } finally {
+          deciding = false;
+        }
+      },
+    );
+
+  app.all('/api/*', (c) => errorResponse(c, 404, 'not-found', 'No such route.'));
+
+  if (options.staticDir !== undefined) {
+    const root = path.resolve(options.staticDir);
+    app.use('*', serveStatic({ root }));
+    app.get('*', async (c) => {
+      if (c.req.path.startsWith('/assets/')) return c.notFound();
+      return c.html(await readFile(path.join(root, 'index.html'), 'utf8'));
+    });
+  }
+
+  return app;
+}
+
+export type PokerAppType = ReturnType<typeof createPokerApp>;

@@ -1,0 +1,267 @@
+/**
+ * What the poker server and its web app exchange. No Node import here: the web app bundles this
+ * module (`@kanbai/poker-server/protocol`).
+ */
+
+export const DECK = [
+  '0',
+  '0.5',
+  '1',
+  '2',
+  '3',
+  '5',
+  '8',
+  '13',
+  '20',
+  '40',
+  '100',
+  '?',
+  'coffee',
+] as const;
+
+export type Card = (typeof DECK)[number];
+
+/** The cards that are an estimate, in deck order. `?` and `coffee` are not. */
+export const ESTIMATE_CARDS = DECK.filter((card) => cardPoints(card) !== null);
+
+export const AVATARS = [
+  '🐐',
+  '🐇',
+  '🦊',
+  '🐼',
+  '🐙',
+  '🦉',
+  '🐸',
+  '🦄',
+  '🐯',
+  '🐧',
+  '🐨',
+  '🦖',
+  '🐝',
+  '🦦',
+  '🐻',
+  '🐱',
+  '🐶',
+  '🐷',
+  '🐮',
+  '🦁',
+  '🐵',
+  '🐔',
+  '🦆',
+  '🦔',
+  '🦥',
+  '🦩',
+  '🐢',
+  '🐳',
+  '🦀',
+  '🦙',
+  '🦝',
+  '🐌',
+] as const;
+
+/** Thrown at another player. The alarm clock is a nudge: its target is told to pick a card. */
+export const THROWABLES = ['🍅', '🎯', '💖', '🚀', '🧻', '⏰'] as const;
+export const NUDGE = '⏰';
+
+/** Floats up from the player's own seat, for everyone to see. */
+export const EMOTES = ['👏', '🔥', '😂', '🤯', '👀', '🙈'] as const;
+
+export const TIMER_SECONDS = [30, 60] as const;
+
+export const PRIORITIES = ['critical', 'high', 'normal', 'low'] as const;
+
+export const MAX_ROOM_NAME_LENGTH = 60;
+
+export const MAX_NAME_LENGTH = 24;
+
+export function cardPoints(card: Card): number | null {
+  if (card === '?' || card === 'coffee') return null;
+  return Number(card);
+}
+
+export interface TaskSummary {
+  /** `acme/api#12`, as KanbAI writes it. */
+  readonly ref: string;
+  readonly host: string;
+  readonly path: string;
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly type: string | null;
+  readonly priority: string;
+  readonly estimate: number | null;
+  readonly missingStoryPoints: boolean;
+}
+
+export interface PlayerView {
+  readonly id: string;
+  readonly name: string;
+  readonly avatar: string;
+  readonly online: boolean;
+  readonly spectator: boolean;
+  readonly voted: boolean;
+  /** The card played, once revealed; null before. */
+  readonly card: Card | null;
+  /** Rounds where this player's card was the final decision. */
+  readonly hits: number;
+}
+
+export interface Decision {
+  readonly task: TaskSummary;
+  readonly points: number;
+  readonly at: string;
+}
+
+export type Phase = 'voting' | 'revealed';
+
+export interface RoomSnapshot {
+  /** Players can join only once the facilitator opened the room. */
+  readonly open: boolean;
+  readonly name: string | null;
+  readonly phase: Phase;
+  /** Increments on each new round, so clients can tell a revote from the same round. */
+  readonly round: number;
+  readonly autoReveal: boolean;
+  readonly task: TaskSummary | null;
+  readonly queue: readonly TaskSummary[];
+  readonly players: readonly PlayerView[];
+  /** Newest first. */
+  readonly decisions: readonly Decision[];
+  /** When the facilitator's timer reveals the cards, null without a timer. */
+  readonly timerEndsAt: string | null;
+}
+
+export interface Reaction {
+  readonly id: number;
+  readonly from: string;
+  readonly to: string;
+  readonly emoji: string;
+}
+
+export interface Emote {
+  readonly id: number;
+  readonly from: string;
+  readonly emoji: string;
+}
+
+export interface TaskDetails extends TaskSummary {
+  readonly status: string;
+  readonly assignee: { readonly login: string; readonly name: string | null } | null;
+  readonly description: string;
+  /** The Definition of Done section as Markdown, null when the issue has none. */
+  readonly definitionOfDone: string | null;
+  readonly uploadsUrl: string | null;
+  /** The type keys of the repository's `.kanbai.yaml`. */
+  readonly types: readonly string[];
+}
+
+/** The issue of the current task, as the room shows it to everyone. */
+export interface DetailsState {
+  readonly ref: string;
+  readonly details: TaskDetails | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+}
+
+export interface JoinResponse {
+  readonly token: string;
+  readonly playerId: string;
+}
+
+export interface ErrorBody {
+  readonly error: { readonly code: string; readonly message: string };
+}
+
+export interface VoteStats {
+  /** One entry per card played, most played first. */
+  readonly tally: readonly { readonly card: Card; readonly players: readonly PlayerView[] }[];
+  readonly average: number | null;
+  readonly median: number | null;
+  /** Every estimate the same, with at least two of them. */
+  readonly consensus: boolean;
+  /** The most played estimate, the higher one on a tie. */
+  readonly suggestion: number | null;
+  /** Players of the lowest and the highest estimate, empty when they agree. */
+  readonly lowest: readonly PlayerView[];
+  readonly highest: readonly PlayerView[];
+  readonly mood: Mood;
+}
+
+/**
+ * How the round went: `coffee` and `clueless` when more than half the cards are coffee or `?`,
+ * `consensus`, `spicy` when the lowest and highest estimates are 3 or more cards apart.
+ */
+export type Mood = 'consensus' | 'spicy' | 'coffee' | 'clueless' | 'normal';
+
+const SPICY_CARD_GAP = 3;
+
+export function voteStats(players: readonly PlayerView[]): VoteStats {
+  const played = players.filter(
+    (player): player is PlayerView & { card: Card } => player.card !== null,
+  );
+  const byCard = new Map<Card, PlayerView[]>();
+  for (const player of played)
+    byCard.set(player.card, [...(byCard.get(player.card) ?? []), player]);
+  const tally = [...byCard.entries()]
+    .map(([card, cardPlayers]) => ({ card, players: cardPlayers }))
+    .sort(
+      (a, b) => b.players.length - a.players.length || DECK.indexOf(a.card) - DECK.indexOf(b.card),
+    );
+
+  const estimates = played
+    .map((player) => cardPoints(player.card))
+    .filter((points): points is number => points !== null)
+    .sort((a, b) => a - b);
+  const majority = (card: Card) => (byCard.get(card)?.length ?? 0) * 2 > played.length;
+  const special: Mood | null = majority('coffee') ? 'coffee' : majority('?') ? 'clueless' : null;
+  if (estimates.length === 0) {
+    return {
+      tally,
+      average: null,
+      median: null,
+      consensus: false,
+      suggestion: null,
+      lowest: [],
+      highest: [],
+      mood: special ?? 'normal',
+    };
+  }
+
+  const min = estimates[0] ?? 0;
+  const max = estimates[estimates.length - 1] ?? 0;
+  const middle = Math.floor(estimates.length / 2);
+  const median =
+    estimates.length % 2 === 1
+      ? (estimates[middle] ?? 0)
+      : ((estimates[middle - 1] ?? 0) + (estimates[middle] ?? 0)) / 2;
+  const average = estimates.reduce((sum, points) => sum + points, 0) / estimates.length;
+
+  let suggestion = min;
+  let best = 0;
+  for (const { card, players: cardPlayers } of tally) {
+    const points = cardPoints(card);
+    if (points === null) continue;
+    if (cardPlayers.length > best || (cardPlayers.length === best && points > suggestion)) {
+      suggestion = points;
+      best = cardPlayers.length;
+    }
+  }
+
+  const agree = min === max;
+  const consensus = agree && estimates.length >= 2;
+  const gap =
+    ESTIMATE_CARDS.findIndex((card) => cardPoints(card) === max) -
+    ESTIMATE_CARDS.findIndex((card) => cardPoints(card) === min);
+  const withPoints = (points: number) =>
+    played.filter((player) => cardPoints(player.card) === points);
+  return {
+    tally,
+    average: Math.round(average * 10) / 10,
+    median,
+    consensus,
+    suggestion,
+    lowest: agree ? [] : withPoints(min),
+    highest: agree ? [] : withPoints(max),
+    mood: special ?? (consensus ? 'consensus' : gap >= SPICY_CARD_GAP ? 'spicy' : 'normal'),
+  };
+}

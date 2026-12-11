@@ -1,0 +1,473 @@
+<script setup lang="ts">
+import {
+  ESTIMATE_CARDS,
+  NUDGE,
+  THROWABLES,
+  TIMER_SECONDS,
+  cardPoints,
+  voteStats,
+  type Decision,
+  type Mood,
+  type PlayerView,
+} from '@kanbai/poker-server/protocol';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { cardLabel, pointsLabel } from '../cards.js';
+import { confetti, floatEmote, throwEmoji } from '../effects.js';
+import { useRoom } from '../room.js';
+import { sounds } from '../sounds.js';
+import { toast } from '../toasts.js';
+import PlayingCard from './PlayingCard.vue';
+
+const COUNTDOWN_STEP_MS = 200;
+const FLIP_STAGGER_MS = 70;
+const BOUNCE_MS = 450;
+
+const MOODS: Record<Exclude<Mood, 'normal'>, { emoji: string; text: string }> = {
+  consensus: { emoji: '🎉', text: 'Consensus!' },
+  spicy: { emoji: '🌶️', text: 'Spicy round! Talk it out.' },
+  coffee: { emoji: '☕', text: 'Coffee break?' },
+  clueless: { emoji: '🤷', text: 'Nobody knows. Dig into it!' },
+};
+
+const room = useRoom();
+const snapshot = computed(() => room.snapshot.value);
+const players = computed(() => snapshot.value?.players ?? []);
+const voters = computed(() => players.value.filter((player) => !player.spectator && player.online));
+const votedCount = computed(() => voters.value.filter((player) => player.voted).length);
+const isMe = (player: PlayerView) => player.id === room.playerId.value;
+
+/** 3, 2, 1 while the cards are about to turn, then null. */
+const countdown = ref<number | null>(null);
+const flipped = ref(snapshot.value?.phase === 'revealed');
+const stats = computed(() => voteStats(players.value));
+const mood = computed(() => (stats.value.mood === 'normal' ? null : MOODS[stats.value.mood]));
+const deciding = ref(false);
+const throwAt = ref<PlayerView | null>(null);
+const bouncing = ref(new Set<string>());
+const stamped = ref<Decision | null>(null);
+const now = ref(Date.now());
+let timers: ReturnType<typeof setTimeout>[] = [];
+
+const clock = setInterval(() => (now.value = Date.now()), 250);
+
+const timerLeft = computed(() => {
+  const endsAt = snapshot.value?.timerEndsAt;
+  if (endsAt == null) return null;
+  return Math.max(0, Math.ceil((Date.parse(endsAt) - now.value) / 1000));
+});
+const timerTotal = ref<number>(TIMER_SECONDS[0]);
+watch(
+  () => snapshot.value?.timerEndsAt,
+  (endsAt) => {
+    if (endsAt != null) timerTotal.value = Math.round((Date.parse(endsAt) - Date.now()) / 1000);
+  },
+);
+watch(timerLeft, (left, previous) => {
+  if (left !== null && left !== previous && left > 0 && left <= 5) sounds.tick();
+});
+
+const leaders = computed(() => {
+  const best = Math.max(0, ...players.value.map((player) => player.hits));
+  return new Set(best === 0 ? [] : players.value.filter((p) => p.hits === best).map((p) => p.id));
+});
+
+watch(
+  () => [snapshot.value?.phase, snapshot.value?.round] as const,
+  ([phase, round], previous) => {
+    timers.forEach(clearTimeout);
+    timers = [];
+    if (phase !== 'revealed') {
+      flipped.value = false;
+      countdown.value = null;
+      return;
+    }
+    if (previous?.[0] !== 'voting' || previous[1] !== round) {
+      flipped.value = true;
+      return;
+    }
+    [3, 2, 1].forEach((step, index) =>
+      timers.push(
+        setTimeout(() => {
+          countdown.value = step;
+          sounds.tick();
+        }, index * COUNTDOWN_STEP_MS),
+      ),
+    );
+    timers.push(
+      setTimeout(() => {
+        countdown.value = null;
+        flipped.value = true;
+        sounds.flip();
+        const settled = players.value.length * FLIP_STAGGER_MS + 350;
+        timers.push(setTimeout(celebrate, settled));
+      }, 3 * COUNTDOWN_STEP_MS),
+    );
+  },
+);
+
+function celebrate() {
+  if (stats.value.mood === 'consensus') {
+    sounds.consensus();
+    confetti();
+  } else if (stats.value.mood === 'spicy') {
+    sounds.spicy();
+  }
+}
+
+watch(
+  () => players.value.filter((player) => player.voted).map((player) => player.id),
+  (voted, previous) => {
+    const fresh = voted.filter((id) => !(previous ?? []).includes(id));
+    if (fresh.length === 0) return;
+    if (fresh.some((id) => id !== room.playerId.value)) sounds.card();
+    bouncing.value = new Set([...bouncing.value, ...fresh]);
+    setTimeout(() => {
+      bouncing.value = new Set([...bouncing.value].filter((id) => !fresh.includes(id)));
+    }, BOUNCE_MS);
+  },
+);
+
+/** The newest decision already seen, so only the ones made while watching get stamped. */
+let lastDecisionAt: string | null | undefined;
+watch(
+  () => snapshot.value?.decisions[0] ?? null,
+  (decision) => {
+    if (snapshot.value === null) return;
+    const seen = lastDecisionAt;
+    lastDecisionAt = decision?.at ?? null;
+    if (seen === undefined || decision === null || decision.at === seen) return;
+    stamped.value = decision;
+    sounds.stamp();
+    setTimeout(() => (stamped.value = null), 1_700);
+  },
+  { immediate: true },
+);
+
+/** Seats around the oval, the current player at the bottom. */
+const seats = computed(() => {
+  const list = [...players.value];
+  const mine = list.findIndex(isMe);
+  const ordered = mine > 0 ? [...list.slice(mine), ...list.slice(0, mine)] : list;
+  return ordered.map((player, index) => {
+    const angle = Math.PI / 2 + (index * 2 * Math.PI) / Math.max(ordered.length, 1);
+    return {
+      player,
+      index,
+      left: `${String(50 + 44 * Math.cos(angle))}%`,
+      top: `${String(50 + 40 * Math.sin(angle))}%`,
+      below: Math.sin(angle) > 0.2,
+    };
+  });
+});
+
+const outliers = computed(() => {
+  if (!flipped.value) return new Map<string, 'low' | 'high'>();
+  return new Map<string, 'low' | 'high'>([
+    ...stats.value.lowest.map((player) => [player.id, 'low'] as const),
+    ...stats.value.highest.map((player) => [player.id, 'high'] as const),
+  ]);
+});
+
+const seatOf = (id: string) => document.querySelector(`[data-seat="${id}"]`);
+const nameOf = (id: string) => players.value.find((player) => player.id === id)?.name ?? 'Someone';
+
+const stopReactions = room.onReaction((reaction) => {
+  sounds.whoosh();
+  throwEmoji(reaction.emoji, seatOf(reaction.from), seatOf(reaction.to), () => {
+    if (reaction.emoji === NUDGE) sounds.nudge();
+    else sounds.splat();
+  });
+  if (reaction.emoji === NUDGE && reaction.to === room.playerId.value) {
+    toast(`⏰ ${nameOf(reaction.from)} says: pick a card!`);
+  }
+});
+const stopEmotes = room.onEmote((emote) => {
+  sounds.pop();
+  floatEmote(emote.emoji, seatOf(emote.from));
+});
+onBeforeUnmount(() => {
+  stopReactions();
+  stopEmotes();
+  clearInterval(clock);
+  timers.forEach(clearTimeout);
+});
+
+function pickTarget(player: PlayerView) {
+  if (isMe(player) || room.playerId.value === null) return;
+  throwAt.value = throwAt.value?.id === player.id ? null : player;
+}
+
+async function throwAtTarget(emoji: string) {
+  const target = throwAt.value;
+  throwAt.value = null;
+  if (target !== null) await room.react(target.id, emoji);
+}
+
+function names(list: readonly PlayerView[]): string {
+  return list.map((player) => player.name).join(', ');
+}
+
+async function decide(points: number) {
+  const task = snapshot.value?.task;
+  if (task == null || deciding.value) return;
+  deciding.value = true;
+  const written = await room.host('POST', 'decide', { points });
+  deciding.value = false;
+  if (written !== null) toast(`${pointsLabel(points)} SP written to ${task.ref}`, 'success');
+}
+</script>
+
+<template>
+  <section class="relative mx-auto aspect-[4/3] w-full max-w-4xl select-none sm:aspect-[16/9]">
+    <div
+      class="felt absolute inset-[9%_7%] rounded-[50%] border-[10px] border-felt-edge bg-felt shadow-[inset_0_0_60px_rgba(0,0,0,0.35),0_12px_30px_rgba(0,0,0,0.18)]"
+    />
+
+    <div
+      class="absolute inset-[16%_20%] flex flex-col items-center justify-center gap-2 text-center text-felt-text"
+    >
+      <p v-if="countdown !== null" :key="countdown" class="count text-7xl font-black text-gold">
+        {{ countdown }}
+      </p>
+
+      <template v-else>
+        <Transition name="fade" mode="out-in">
+          <div v-if="snapshot?.task" :key="snapshot.task.ref" class="flex flex-col items-center">
+            <a
+              :href="snapshot.task.url"
+              target="_blank"
+              rel="noopener"
+              class="font-mono text-xs text-felt-muted hover:underline"
+            >
+              {{ snapshot.task.ref }}
+            </a>
+            <p class="line-clamp-2 max-w-md text-base font-semibold sm:text-lg">
+              {{ snapshot.task.title }}
+            </p>
+          </div>
+          <p v-else key="free" class="text-base font-semibold sm:text-lg">
+            {{ room.isHost.value ? 'Pick a task in the panel →' : 'Free round' }}
+          </p>
+        </Transition>
+
+        <template v-if="!flipped">
+          <div v-if="timerLeft !== null" class="relative h-14 w-14">
+            <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90">
+              <circle
+                cx="18"
+                cy="18"
+                r="15.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-opacity="0.2"
+                stroke-width="3"
+              />
+              <circle
+                cx="18"
+                cy="18"
+                r="15.5"
+                fill="none"
+                stroke="var(--color-gold)"
+                stroke-width="3"
+                stroke-linecap="round"
+                :stroke-dasharray="97.4"
+                :stroke-dashoffset="97.4 * (1 - timerLeft / Math.max(timerTotal, 1))"
+                class="transition-[stroke-dashoffset] duration-300"
+              />
+            </svg>
+            <span
+              :key="timerLeft <= 5 ? timerLeft : 'calm'"
+              class="absolute inset-0 flex items-center justify-center font-bold"
+              :class="timerLeft <= 5 ? 'pop-in text-gold' : ''"
+            >
+              {{ timerLeft }}
+            </span>
+          </div>
+          <p class="text-sm text-felt-muted">
+            {{ votedCount }} / {{ voters.length }} voted
+            <span v-if="snapshot?.autoReveal" class="opacity-80">· auto-reveal</span>
+          </p>
+          <div v-if="room.isHost.value" class="mt-1 flex items-center gap-2">
+            <button
+              type="button"
+              :disabled="votedCount === 0"
+              class="cursor-pointer rounded-full bg-gold px-5 py-1.5 font-bold text-card-text shadow transition enabled:hover:scale-105 enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+              :class="votedCount > 0 && votedCount === voters.length ? 'pulse-ring' : ''"
+              @click="room.host('POST', 'reveal')"
+            >
+              Reveal
+            </button>
+            <template v-if="timerLeft === null">
+              <button
+                v-for="seconds in TIMER_SECONDS"
+                :key="seconds"
+                type="button"
+                class="cursor-pointer rounded-full bg-felt-text/15 px-2.5 py-1 text-xs font-semibold text-felt-text transition hover:bg-felt-text/25"
+                :title="`Reveal in ${String(seconds)} seconds`"
+                @click="room.host('POST', 'timer', { seconds })"
+              >
+                ⏳ {{ seconds }}s
+              </button>
+            </template>
+          </div>
+        </template>
+
+        <template v-else>
+          <p v-if="mood" class="pop-in text-2xl font-black text-gold">
+            <span class="relative inline-block">
+              {{ mood.emoji }}
+              <span
+                v-if="stats.mood === 'coffee'"
+                class="steam absolute -top-3 left-1/2 text-sm text-felt-muted"
+                aria-hidden="true"
+              >
+                ~
+              </span>
+            </span>
+            {{ mood.text }}
+          </p>
+          <p v-if="stats.average !== null" class="text-sm">
+            avg <strong class="text-lg">{{ stats.average }}</strong> · median
+            <strong class="text-lg">{{ stats.median }}</strong>
+          </p>
+          <p
+            v-if="stats.lowest.length > 0 && stats.highest.length > 0"
+            class="max-w-md text-xs text-felt-muted"
+          >
+            🔻 {{ names(stats.lowest) }} vs 🔺 {{ names(stats.highest) }}
+          </p>
+
+          <div v-if="room.isHost.value" class="mt-1 flex flex-col items-center gap-1.5">
+            <template v-if="snapshot?.task">
+              <p class="text-[11px] font-semibold tracking-wide text-felt-muted uppercase">
+                Final decision
+              </p>
+              <div class="flex max-w-lg flex-wrap justify-center gap-1">
+                <button
+                  v-for="card in ESTIMATE_CARDS"
+                  :key="card"
+                  type="button"
+                  :disabled="deciding"
+                  class="min-w-9 cursor-pointer rounded-md px-2 py-1 text-sm font-bold shadow transition enabled:hover:-translate-y-1 enabled:hover:rotate-2 enabled:active:scale-90 disabled:opacity-50"
+                  :class="
+                    cardPoints(card) === stats.suggestion
+                      ? 'pulse-ring bg-gold text-card-text ring-2 ring-card'
+                      : 'bg-card text-card-text'
+                  "
+                  :title="`Write ${cardLabel(card)} SP to ${snapshot.task.ref}`"
+                  @click="decide(cardPoints(card) ?? 0)"
+                >
+                  {{ cardLabel(card) }}
+                </button>
+              </div>
+            </template>
+            <button
+              type="button"
+              class="cursor-pointer text-xs font-medium text-felt-text underline underline-offset-2"
+              @click="room.host('POST', 'revote')"
+            >
+              Revote
+            </button>
+          </div>
+          <p v-else-if="snapshot?.task" class="thinking text-xs text-felt-muted">
+            The facilitator decides<span>.</span><span>.</span><span>.</span>
+          </p>
+        </template>
+      </template>
+    </div>
+
+    <div
+      v-if="stamped"
+      class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+    >
+      <div
+        class="stamp rounded-2xl border-4 border-gold bg-card px-6 py-3 text-center text-card-text shadow-popover"
+      >
+        <p class="text-4xl font-black">{{ pointsLabel(stamped.points) }} SP</p>
+        <p class="font-mono text-xs">{{ stamped.task.ref }} ✓</p>
+      </div>
+    </div>
+
+    <div
+      v-for="seat in seats"
+      :key="seat.player.id"
+      class="absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5"
+      :class="seat.below ? 'flex-col-reverse' : 'flex-col'"
+      :style="{ left: seat.left, top: seat.top }"
+    >
+      <div v-if="seat.player.spectator" class="flex h-12 w-9 items-center justify-center text-xl">
+        👀
+      </div>
+      <div v-else class="relative">
+        <PlayingCard
+          :card="seat.player.card"
+          :voted="seat.player.voted"
+          :flipped="flipped"
+          :flip-delay="seat.index * FLIP_STAGGER_MS"
+          :glow="flipped && stats.consensus && seat.player.card !== null"
+        />
+        <span
+          v-if="!flipped && !seat.player.voted && seat.player.online"
+          class="thinking absolute inset-0 flex items-center justify-center text-lg font-black text-text-muted"
+          aria-label="Thinking"
+        >
+          <span>·</span><span>·</span><span>·</span>
+        </span>
+      </div>
+      <button
+        type="button"
+        :data-seat="seat.player.id"
+        class="pop-in relative flex flex-col items-center rounded-card px-1.5 py-0.5 transition"
+        :class="[
+          seat.player.online ? '' : 'opacity-40 grayscale',
+          isMe(seat.player) ? 'cursor-default' : 'cursor-pointer hover:scale-110',
+        ]"
+        :title="isMe(seat.player) ? 'You' : `Throw something at ${seat.player.name}`"
+        @click="pickTarget(seat.player)"
+      >
+        <span
+          v-if="leaders.has(seat.player.id)"
+          class="wobble absolute -top-3.5 left-1/2 -ml-2 text-base"
+          :title="`Sharpshooter: ${String(seat.player.hits)} on target`"
+        >
+          👑
+        </span>
+        <span
+          class="text-2xl leading-none sm:text-3xl"
+          :class="bouncing.has(seat.player.id) ? 'bounce' : ''"
+        >
+          {{ seat.player.avatar }}
+        </span>
+        <span
+          class="mt-0.5 max-w-24 truncate rounded-full bg-surface/90 px-1.5 text-xs font-medium shadow-sm"
+          :class="isMe(seat.player) ? 'font-semibold text-accent-text' : 'text-text'"
+        >
+          {{ seat.player.name }}
+        </span>
+        <span
+          v-if="outliers.get(seat.player.id)"
+          class="pop-in absolute -top-2 -right-2 text-sm"
+          :title="outliers.get(seat.player.id) === 'high' ? 'Highest' : 'Lowest'"
+        >
+          {{ outliers.get(seat.player.id) === 'high' ? '🔺' : '🔻' }}
+        </span>
+      </button>
+
+      <div
+        v-if="throwAt?.id === seat.player.id"
+        class="pop-in absolute top-full z-20 mt-1 flex gap-1 rounded-full border border-border bg-surface p-1 shadow-popover"
+      >
+        <button
+          v-for="emoji in THROWABLES"
+          :key="emoji"
+          type="button"
+          class="h-8 w-8 cursor-pointer rounded-full text-lg transition hover:scale-125 hover:bg-surface-hover"
+          :title="emoji === NUDGE ? 'Nudge: pick a card!' : `Throw ${emoji}`"
+          @click="throwAtTarget(emoji)"
+        >
+          {{ emoji }}
+        </button>
+      </div>
+    </div>
+  </section>
+</template>
