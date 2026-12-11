@@ -452,7 +452,11 @@ describe('poker app', () => {
       const ada = await join('Ada');
       await host('/api/host/task', { task: TASK });
 
-      const voted = await send('/api/vote', { card: '5', reason: REASON }, { 'x-poker-player': ai });
+      const voted = await send(
+        '/api/vote',
+        { card: '5', reason: REASON },
+        { 'x-poker-player': ai },
+      );
       expect(voted.status).toBe(204);
       const state = async () =>
         (await (await app.request(`${POKER}/api/state`)).json()) as RoomSnapshot;
@@ -541,7 +545,7 @@ describe('poker app', () => {
       await host('/api/host/task', { task: TASK });
       await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
 
-      const details = (await (await app.request(`${POKER}/api/details`)).json()) as unknown;
+      const details = (await (await app.request(`${POKER}/api/details`)).json());
       expect(details).toMatchObject({
         ref: 'acme/api#1',
         details: { description: 'Context.', definitionOfDone: '- [ ] It exports' },

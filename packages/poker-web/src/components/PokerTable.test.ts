@@ -14,6 +14,8 @@ const player = (id: string, name: string): PlayerView => ({
   voted: false,
   card: null,
   hits: 0,
+  ai: false,
+  reason: null,
 });
 
 const ROOM: RoomSnapshot = {
@@ -137,5 +139,18 @@ describe('PokerTable timer', () => {
     const { table } = mountTable({ isHost: false, playerId: 'p-bob' });
 
     expect(table.find('[role="timer"]').exists()).toBe(false);
+  });
+});
+
+describe('PokerTable AI seats', () => {
+  it('marks an AI player on its seat', () => {
+    const { table } = mountTable({
+      isHost: false,
+      playerId: 'p-bob',
+      snapshot: { ...ROOM, players: [{ ...player('p-ai', 'Claude'), ai: true }, ROOM.players[1]!] },
+    });
+
+    expect(table.get('[data-seat="p-ai"] .ai-badge').text()).toBe('AI');
+    expect(table.find('[data-seat="p-bob"] .ai-badge').exists()).toBe(false);
   });
 });

@@ -521,6 +521,40 @@
     transform: translateY(6px);
   }
 
+  /* An AI player: on its seat and over its reasoning. */
+  .ai-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 9999px;
+    background: var(--color-tint-violet-bg);
+    color: var(--color-tint-violet-fg);
+    padding: 0 0.35rem;
+    font-size: 0.625rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    line-height: 1rem;
+  }
+
+  /* The AI's reasoning appears after the table's 3, 2, 1 and the flip of the cards. */
+  .reasons-enter-active {
+    transition:
+      opacity 260ms ease 700ms,
+      transform 260ms ease 700ms;
+  }
+
+  .reasons-leave-active {
+    transition: opacity 150ms ease;
+  }
+
+  .reasons-enter-from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  .reasons-leave-to {
+    opacity: 0;
+  }
+
   .list-enter-active,
   .list-leave-active {
     transition:
@@ -561,6 +595,11 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .reasons-enter-active {
+      transition-duration: 1ms;
+      transition-delay: 0ms;
+    }
+
     .shuffle,
     .deal,
     .bounce,

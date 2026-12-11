@@ -475,6 +475,12 @@ async function decide(points: number) {
         <span class="relative block" :class="bouncing.has(seat.player.id) ? 'bounce' : ''">
           <PlayerAvatar :avatar="seat.player.avatar" :size="seatSize" :mine="isMe(seat.player)" />
           <span
+            v-if="seat.player.ai"
+            class="ai-badge absolute -top-1 -left-2 shadow-sm"
+            title="An AI agent: it explains its card once the cards are revealed"
+            >AI</span
+          >
+          <span
             v-if="leaders.has(seat.player.id)"
             class="crown absolute -top-4 left-1/2 -ml-[11px]"
             :title="`Sharpshooter: ${String(seat.player.hits)} on target`"

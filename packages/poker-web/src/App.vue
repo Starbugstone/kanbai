@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AVATARS, type Card } from '@kanbai/poker-server/protocol';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import AiReasons from './components/AiReasons.vue';
 import ArtImage from './components/ArtImage.vue';
 import CardHand from './components/CardHand.vue';
 import JoinScreen from './components/JoinScreen.vue';
@@ -143,7 +144,10 @@ function rename(event: Event) {
     <main
       class="mx-auto grid w-full max-w-7xl flex-1 items-start gap-4 p-3 sm:p-4 lg:grid-cols-[1fr_380px]"
     >
-      <PokerTable />
+      <div class="flex min-w-0 flex-col gap-3">
+        <PokerTable />
+        <AiReasons class="mx-auto w-full max-w-4xl" />
+      </div>
       <SidePanel class="lg:sticky lg:top-4" />
     </main>
 
