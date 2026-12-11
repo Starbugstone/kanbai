@@ -27,6 +27,7 @@ The other `e2e:` seeds are described next to their export in `e2e/tests/seeds.ts
 ## Driving conventions
 
 - Web journeys run with `vk journey --run <id> <file.js>`; the shipped ones are in `../journeys/`.
+- The poker room runs only in a run launched with `vk launch --run <id> --poker`.
 - CLI commands run with `vk cli --run <id> -- <kanbai args> --json`.
 - Locate elements by `data-testid` and the attributes the e2e specs use (`data-ref`,
   `data-status`, `data-state`), or by role and accessible name. Never by position or CSS class.
@@ -59,8 +60,6 @@ this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with veri
 - [Repositories](./repositories.md): follow, missing `.kanbai.yaml`, display name, unfollow.
 - [Reviews](./reviews.md): pull/merge requests waiting for the user's approval.
 - [CLI](./cli.md): `kanbai` commands for humans and agents, with JSON output and exit codes.
+- [Scrum poker](./poker.md): the poker room beside KanbAI, several players, estimates written to the issue.
 
-Not mapped yet: GitLab uploads, time tracking, the team setting, the scrum poker packages. The
-`Scrum poker` link in the side navigation appears only when `kanbai serve` has `KANBAI_POKER_URL`:
-`launch` passes its environment on, so `KANBAI_POKER_URL=http://poker.example:4343 vk launch …`
-shows it (it opens the URL in a `kanbai-poker` tab).
+Not mapped yet: GitLab uploads, time tracking, the team setting.

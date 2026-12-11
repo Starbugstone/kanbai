@@ -1,12 +1,14 @@
 ---
 name: verify-kanbai
-description: Prove a KanbAI change works the way a user sees it. Launches a disposable built `kanbai serve` on the in-memory fake forge, drives the web UI with scripted Playwright journeys (backlog, task screen, Kanban, sprint start and close, reports, repositories, reviews) or runs `kanbai` CLI commands against the same seed, and keeps screenshots, ARIA snapshots, API logs and CLI transcripts as evidence. Use after a change to screens, routes, services or CLI commands, when asked to verify, check in the real app, or prove a journey.
+description: Prove a KanbAI change works the way a user sees it. Launches a disposable built `kanbai serve` on the in-memory fake forge, drives the web UI with scripted Playwright journeys (backlog, task screen, Kanban, sprint start and close, reports, repositories, reviews, the scrum poker room with several players) or runs `kanbai` CLI commands against the same seed, and keeps screenshots, ARIA snapshots, API logs and CLI transcripts as evidence. Use after a change to screens, routes, services or CLI commands, when asked to verify, check in the real app, or prove a journey.
 ---
 
 # Verify KanbAI
 
 KanbAI is a web UI (`kanbai serve`, Vue app on a Hono API) and a CLI (`kanbai`, for humans and
-agents). Both read and write GitHub or GitLab issues. Verification runs the **built** app on the
+agents). Both read and write GitHub or GitLab issues. The scrum poker room
+(`packages/poker-server`, `packages/poker-web`) runs beside it and writes estimates through
+KanbAI's API. Verification runs the **built** app on the
 **fake forge**: an in-memory world seeded from JSON, where the current user is `alice`. Nothing
 reaches the network and nothing touches the user's configuration or real repositories.
 
@@ -53,9 +55,14 @@ Read it, pick the feature your change touches, and follow its recipe.
    - `--seed <file.json>`: any `FakeForgeSeed` of `@kanbai/core`.
    - `--follow a/b,c/d`: the followed repositories, on the seed's host. Default: every repository
      of the seed. `--follow none` starts with nothing followed.
+   - `--poker`: also starts the built poker room (`packages/poker-server/dist/main.js`) on a free
+     loopback port, talking to this instance. `kanbai serve` gets `KANBAI_POKER_URL`, so its side
+     navigation links the room. The state gains `poker`: `url`, `hostKey` (random per run) and
+     the room's `pid` and `log`.
 
    Ready means the command printed `"forge": "fake"` and a `url`. Launch fails, removes its run
-   directory and prints the server log when `kanbai serve` does not start within 20 s.
+   directory and prints the server log when `kanbai serve` (or the poker room) does not start
+   within 20 s.
 
 3. Teardown is `cleanup` (below).
 
@@ -70,7 +77,10 @@ Run it after launch, and again whenever anything looks off. It only reads:
 It checks that the process started by this run is alive, `/api/health` answers `mode: fake`,
 `/api/me` answers `alice` for every followed host, `/backlog` serves the web app, no file under
 `packages/{core,forges,server,web,cli}/src` changed after the build, and `HEAD` is the commit
-the run launched on. Each run of it writes `doctor-NN.json` to the evidence directory. Exit 1
+the run launched on. With `--poker` it also checks that the room's process is alive, its
+`/api/health` answers, it accepts the run's host key, it serves its web app, KanbAI's
+`/api/health` returns its URL as `pokerUrl`, and no file under `packages/poker-{server,web}/src`
+changed after the poker build. Each run of it writes `doctor-NN.json` to the evidence directory. Exit 1
 means do not drive this instance: rebuild or launch a new run.
 
 ## Drive
@@ -99,6 +109,12 @@ export default async function ({ page, expect, step, note, unique, readConfig, u
 - `note(key, value)`: a value for `result.json` (a created task's reference, for example).
 - `unique(text)`: appends a run-unique suffix, so a title cannot collide with an earlier run.
 - `readConfig()`: the run's configuration file, to prove a Repositories change was saved.
+- `poker`: with `--poker`, `{ url, hostKey, hostUrl }`, where `hostUrl` is the facilitator link
+  (`<url>/#host=<hostKey>`); `null` otherwise.
+- `newPage(name)`: another page in a browser context of its own (own cookies and storage, so its
+  own poker player), pointed at the poker room when there is one (`{ baseURL }` to change it).
+  Its console errors, API calls and steps carry its name.
+- `step(label, { page })`: captures that page instead of `page`.
 
 The shipped journeys are in `journeys/`, one per feature of the map. To prove something new,
 copy the closest one into your scratch directory as a `.mjs` file and change it. Use the
@@ -107,8 +123,8 @@ are the stable handles. Rows and cards carry `data-ref="acme/api#2"`, Kanban col
 fields a `*-status` element with `data-state="saved"`. Task screen URLs encode the `#`:
 `/tasks/acme/api%232`.
 
-The runner aborts every request that does not go to the instance (the seeds' avatar URLs, the
-forge links) and lists them in `blockedExternal`. You can also open the instance URL in the
+The runner aborts every request that does not go to the instance or its poker room (the seeds'
+avatar URLs, the forge links) and lists them in `blockedExternal`. You can also open the instance URL in the
 host's browser to look around; the journey runner's evidence remains the proof.
 
 ### CLI
@@ -134,7 +150,8 @@ shows those changes too.
 Each journey writes `journey-<name>-NN/` in the evidence directory: `NN-<label>.png`,
 `NN-<label>.aria.yml` and `result.json` (`passed`, `error`, the steps, notes, console errors,
 every `/api` call with its status, `failedApiCalls`, `blockedExternal`, the seed and the
-commit). `launch.json`, `doctor-NN.json` and `cli-NN.json` sit beside them.
+commit). Steps and calls of a `newPage` page carry its name (`NN-<name>-<label>.png`, `page`),
+and a call to the poker room its `origin`. `launch.json`, `doctor-NN.json` and `cli-NN.json` sit beside them.
 
 Proof standards:
 
@@ -156,8 +173,8 @@ Proof standards:
 .agents/skills/verify-kanbai/scripts/verify-kanbai.js cleanup --run backlog-1
 ```
 
-It stops the process group of the pid this run started (never by name), checks the port stopped
-answering, deletes `runs/<run>/` and prints the evidence directory it kept. Run it after every
+It stops the process groups of the pids this run started, the poker room first (never by name),
+checks each port stopped answering, deletes `runs/<run>/` and prints the evidence directory it kept. Run it after every
 run, failed ones included. `list` shows the runs still on disk and whether their process is
 alive.
 
@@ -177,8 +194,7 @@ Runs are independent: own port, own seed, own configuration file. Several can ru
 
 - The real forges. Writes would land on real repositories; use the `run-app` skill to show the
   user the real app instead.
-- The scrum poker packages (`packages/poker-server`, `packages/poker-web`), not yet in the map.
-  KanbAI's `Scrum poker` navigation link is reachable: launch with `KANBAI_POKER_URL` set (see
-  `features/README.md`).
+- The poker room's Docker stack (`docker-up.sh`, `compose.yaml`) and its LAN access: `--poker`
+  binds the loopback only.
 - GitLab uploads, time tracking and the team setting have e2e specs (`e2e/tests/`) but no
   journey here yet. Their seeds (`TRACKED_SPRINT_SEED`, GitLab seeds) launch with `--seed`.

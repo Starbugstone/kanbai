@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Launch, check, drive and stop a disposable `kanbai serve` on the fake forge, keeping evidence.
+// With `launch --poker`, a scrum poker room runs next to it, writing estimates through it.
 // Usage: see ../SKILL.md. Every subcommand except `launch` needs --run <id> (or KANBAI_VERIFY_RUN).
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,6 +29,10 @@ const E2E_SEEDS = join(REPO_ROOT, 'e2e/tests/seeds.ts');
 const SOURCE_DIRS = ['core', 'forges', 'server', 'web', 'cli'].map((name) =>
   join(REPO_ROOT, 'packages', name, 'src'),
 );
+const POKER_MAIN = join(REPO_ROOT, 'packages/poker-server/dist/main.js');
+const POKER_WEB_INDEX = join(REPO_ROOT, 'packages/poker-web/dist/index.html');
+const POKER_SERVER_SRC = join(REPO_ROOT, 'packages/poker-server/src');
+const POKER_WEB_SRC = join(REPO_ROOT, 'packages/poker-web/src');
 const ROOT = resolve(process.env.KANBAI_VERIFY_ROOT ?? join(tmpdir(), 'kanbai-verify'));
 const START_TIMEOUT_MS = 20_000;
 
@@ -138,7 +144,7 @@ async function loadSeed(spec) {
   return { name: resolve(spec), seed: JSON.parse(readFileSync(resolve(spec), 'utf8')) };
 }
 
-function newestSourceChange() {
+function newestSourceChange(dirs = SOURCE_DIRS) {
   let newest = { file: null, mtimeMs: 0 };
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -150,18 +156,56 @@ function newestSourceChange() {
       }
     }
   };
-  SOURCE_DIRS.forEach(walk);
+  dirs.forEach(walk);
   return newest;
 }
 
-async function getJson(url, path) {
-  const response = await fetch(`${url}${path}`);
+async function getJson(url, path, headers = {}) {
+  const response = await fetch(`${url}${path}`, { headers });
   return { status: response.status, body: await response.text() };
+}
+
+/** A port free right now on the loopback, so `kanbai serve` can link the room before it starts. */
+function freePort() {
+  return new Promise((done, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
+  });
+}
+
+/** Waits until `log` matches `pattern`, the process dies, or the start timeout runs out. */
+async function waitForLog(log, pid, pattern) {
+  const started = Date.now();
+  while (Date.now() - started < START_TIMEOUT_MS) {
+    const match = pattern.exec(readFileSync(log, 'utf8'));
+    if (match !== null) return match;
+    if (!alive(pid)) return null;
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  return null;
+}
+
+function spawnDetached(args, env, log) {
+  const out = openSync(log, 'a');
+  const child = spawn(process.execPath, args, {
+    env: { ...process.env, TZ: 'UTC', ...env },
+    detached: true,
+    stdio: ['ignore', out, out],
+    windowsHide: true,
+  });
+  child.unref();
+  return child;
 }
 
 async function launch(args) {
   const seedSpec = option(args, '--seed');
   const followed = optionList(args, '--follow');
+  const withPoker = args.includes('--poker');
+  if (withPoker) args.splice(args.indexOf('--poker'), 1);
   const run = checkRunId(
     option(args, '--run') ??
       `${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`,
@@ -169,6 +213,9 @@ async function launch(args) {
   if (args.length > 0) fail(`unknown arguments: ${args.join(' ')}`);
   if (!existsSync(BIN) || !existsSync(WEB_INDEX)) {
     fail('the build is missing: run `pnpm build` at the repository root first');
+  }
+  if (withPoker && (!existsSync(POKER_MAIN) || !existsSync(POKER_WEB_INDEX))) {
+    fail('the poker build is missing: run `pnpm build` at the repository root first');
   }
   const dirs = paths(run);
   if (existsSync(dirs.state)) fail(`run ${run} already has an instance; pick another --run`);
@@ -189,39 +236,51 @@ async function launch(args) {
   writeJson(seedFile, seed);
   writeJson(configFile, { version: 1, repos: repoPaths.map((path) => ({ forge, host, path })) });
 
+  const pokerPort = withPoker ? await freePort() : null;
+  const pokerUrl = pokerPort === null ? null : `http://127.0.0.1:${pokerPort}`;
+
   const log = join(dirs.run, 'serve.log');
-  const out = openSync(log, 'a');
-  const child = spawn(process.execPath, [BIN, 'serve', '--no-open', '--port', '0', '--json'], {
-    env: {
-      ...process.env,
-      TZ: 'UTC',
+  const child = spawnDetached(
+    [BIN, 'serve', '--no-open', '--port', '0', '--json'],
+    {
       KANBAI_FORGE: 'fake',
       KANBAI_FAKE_SEED: seedFile,
       KANBAI_CONFIG: configFile,
+      ...(pokerUrl === null ? {} : { KANBAI_POKER_URL: pokerUrl }),
     },
-    detached: true,
-    stdio: ['ignore', out, out],
-    windowsHide: true,
-  });
-  child.unref();
-
-  const started = Date.now();
-  let serveOutput = null;
-  while (Date.now() - started < START_TIMEOUT_MS) {
-    const text = readFileSync(log, 'utf8');
-    const match = /\{[^{}]*"url"[^{}]*\}/s.exec(text);
-    if (match !== null) {
-      serveOutput = JSON.parse(match[0]);
-      break;
-    }
-    if (!alive(child.pid)) break;
-    await new Promise((done) => setTimeout(done, 200));
-  }
-  if (serveOutput === null) {
+    log,
+  );
+  const served = await waitForLog(log, child.pid, /\{[^{}]*"url"[^{}]*\}/s);
+  if (served === null) {
     if (alive(child.pid)) stop(child.pid, 'SIGTERM');
     console.error(readFileSync(log, 'utf8'));
     rmSync(dirs.run, { recursive: true, force: true });
     fail('kanbai serve did not print its URL');
+  }
+  const serveOutput = JSON.parse(served[0]);
+
+  let poker = null;
+  if (pokerUrl !== null) {
+    const pokerLog = join(dirs.run, 'poker.log');
+    const hostKey = randomBytes(12).toString('hex');
+    const pokerChild = spawnDetached(
+      [POKER_MAIN],
+      {
+        KANBAI_URL: serveOutput.url,
+        POKER_PORT: String(pokerPort),
+        POKER_BIND: '127.0.0.1',
+        POKER_HOST_KEY: hostKey,
+        POKER_PUBLIC_URL: pokerUrl,
+      },
+      pokerLog,
+    );
+    if ((await waitForLog(pokerLog, pokerChild.pid, /Scrum poker on port \d+/)) === null) {
+      for (const pid of [pokerChild.pid, child.pid]) if (alive(pid)) stop(pid, 'SIGTERM');
+      console.error(readFileSync(pokerLog, 'utf8'));
+      rmSync(dirs.run, { recursive: true, force: true });
+      fail('the poker room did not start');
+    }
+    poker = { pid: pokerChild.pid, url: pokerUrl, hostKey, log: pokerLog };
   }
 
   const state = {
@@ -236,6 +295,7 @@ async function launch(args) {
     seedFile,
     configFile,
     log,
+    poker,
     evidence: dirs.evidence,
     commit: git('rev-parse', '--short', 'HEAD'),
     dirty: (git('status', '--porcelain') ?? '') !== '',
@@ -278,6 +338,7 @@ async function doctor(args) {
   } catch (error) {
     check('reachable', false, String(error));
   }
+  if (state.poker) await doctorPoker(state, check);
   const built = statSync(BIN).mtimeMs;
   const newest = newestSourceChange();
   check(
@@ -307,6 +368,43 @@ async function doctor(args) {
   return report.ok ? 0 : 1;
 }
 
+async function doctorPoker(state, check) {
+  const { poker } = state;
+  check('poker process alive', alive(poker.pid), `pid ${poker.pid}`);
+  try {
+    const health = await getJson(poker.url, '/api/health');
+    check('poker api health', health.status === 200, `${health.status} ${health.body}`);
+    const key = await getJson(poker.url, '/api/host/check', { 'x-poker-host': poker.hostKey });
+    check('poker host key accepted', key.status === 204, `${key.status}`);
+    const page = await fetch(`${poker.url}/`, { headers: { accept: 'text/html' } });
+    const html = await page.text();
+    check(
+      'poker web app served',
+      page.status === 200 && html.includes('<div id="app">'),
+      `${page.status}`,
+    );
+    const kanbai = await getJson(state.url, '/api/health');
+    const linked = kanbai.status === 200 ? JSON.parse(kanbai.body).pokerUrl : undefined;
+    check('kanbai links the room', linked === poker.url, `pokerUrl=${String(linked)}`);
+  } catch (error) {
+    check('poker reachable', false, String(error));
+  }
+  // The web app is built from its own sources and the server's protocol; the server from its own.
+  const serverBuilt = statSync(POKER_MAIN).mtimeMs;
+  const webBuilt = statSync(POKER_WEB_INDEX).mtimeMs;
+  const stale = [
+    { newest: newestSourceChange([POKER_SERVER_SRC]), built: Math.min(serverBuilt, webBuilt) },
+    { newest: newestSourceChange([POKER_WEB_SRC]), built: webBuilt },
+  ].find(({ newest, built }) => newest.mtimeMs > built);
+  check(
+    'poker build fresh',
+    stale === undefined,
+    stale === undefined
+      ? `poker dist built ${new Date(Math.min(serverBuilt, webBuilt)).toISOString()}`
+      : `${stale.newest.file} changed after the build: run pnpm build, then launch a new run`,
+  );
+}
+
 function playwright() {
   const require = createRequire(join(REPO_ROOT, 'e2e/package.json'));
   return require('@playwright/test');
@@ -327,49 +425,72 @@ async function journey(args) {
 
   const { chromium, expect } = playwright();
   const browser = await chromium.launch({ headless: !headed });
-  const context = await browser.newContext({
-    baseURL: state.url,
-    viewport: { width: 1280, height: 860 },
-    colorScheme: 'light',
-    timezoneId: 'UTC',
-  });
   const blockedExternal = [];
+  const origins = [state.url, ...(state.poker ? [state.poker.url] : [])];
   const local = (url) =>
-    url.startsWith(state.url) || url.startsWith('data:') || url.startsWith('blob:');
-  await context.route(
-    (url) => !local(url.href),
-    (route) => {
-      blockedExternal.push(route.request().url());
-      return route.abort('blockedbyclient');
-    },
-  );
-  const page = await context.newPage();
+    origins.some((origin) => url.startsWith(origin)) ||
+    url.startsWith('data:') ||
+    url.startsWith('blob:');
   const consoleErrors = [];
   const apiCalls = [];
-  page.on('console', (message) => {
-    if (message.type() !== 'error') return;
-    const source = message.location().url;
-    if (source !== '' && !local(source)) return;
-    consoleErrors.push(message.text());
-  });
-  page.on('pageerror', (error) => consoleErrors.push(String(error)));
-  page.on('response', (response) => {
-    const url = new URL(response.url());
-    if (url.pathname.startsWith('/api/')) {
-      apiCalls.push({
-        method: response.request().method(),
-        path: url.pathname + url.search,
-        status: response.status(),
-      });
-    }
-  });
+  const pageNames = new Map();
+
+  /** A page in a context of its own: its own cookies and storage, so its own poker player. */
+  const openPage = async (name, baseURL) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 860 },
+      colorScheme: 'light',
+      timezoneId: 'UTC',
+    });
+    await context.route(
+      (url) => !local(url.href),
+      (route) => {
+        blockedExternal.push(route.request().url());
+        return route.abort('blockedbyclient');
+      },
+    );
+    const opened = await context.newPage();
+    pageNames.set(opened, name);
+    opened.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const source = message.location().url;
+      if (source !== '' && !local(source)) return;
+      consoleErrors.push(name === 'main' ? message.text() : `${name}: ${message.text()}`);
+    });
+    opened.on('pageerror', (error) =>
+      consoleErrors.push(name === 'main' ? String(error) : `${name}: ${String(error)}`),
+    );
+    opened.on('response', (response) => {
+      const url = new URL(response.url());
+      if (url.pathname.startsWith('/api/')) {
+        apiCalls.push({
+          ...(name === 'main' ? {} : { page: name }),
+          ...(url.origin === new URL(state.url).origin ? {} : { origin: url.origin }),
+          method: response.request().method(),
+          path: url.pathname + url.search,
+          status: response.status(),
+        });
+      }
+    });
+    return opened;
+  };
+  const page = await openPage('main', state.url);
 
   const steps = [];
-  const capture = async (label) => {
-    const base = join(out, `${pad(steps.length + 1)}-${label.replace(/[^\w-]+/g, '-')}`);
-    await page.screenshot({ path: `${base}.png`, fullPage: true });
-    writeFileSync(`${base}.aria.yml`, await page.locator('body').ariaSnapshot());
-    steps.push({ label, url: page.url(), screenshot: `${base}.png`, aria: `${base}.aria.yml` });
+  const capture = async (label, { page: target = page } = {}) => {
+    const name = pageNames.get(target) ?? 'page';
+    const slug = (name === 'main' ? label : `${name}-${label}`).replace(/[^\w-]+/g, '-');
+    const base = join(out, `${pad(steps.length + 1)}-${slug}`);
+    await target.screenshot({ path: `${base}.png`, fullPage: true });
+    writeFileSync(`${base}.aria.yml`, await target.locator('body').ariaSnapshot());
+    steps.push({
+      label,
+      ...(name === 'main' ? {} : { page: name }),
+      url: target.url(),
+      screenshot: `${base}.png`,
+      aria: `${base}.aria.yml`,
+    });
   };
   const notes = [];
   const kit = {
@@ -377,6 +498,19 @@ async function journey(args) {
     expect,
     url: state.url,
     state,
+    poker: state.poker
+      ? {
+          url: state.poker.url,
+          hostKey: state.poker.hostKey,
+          hostUrl: `${state.poker.url}/#host=${state.poker.hostKey}`,
+        }
+      : null,
+    newPage: (name, { baseURL } = {}) => {
+      if (!/^\w[\w-]*$/.test(name) || name === 'main' || [...pageNames.values()].includes(name)) {
+        throw new Error(`newPage needs a new name of letters, digits and -, got ${name}`);
+      }
+      return openPage(name, baseURL ?? state.poker?.url ?? state.url);
+    },
     step: capture,
     note: (key, value) => notes.push({ key, value }),
     unique: (text) => `${text} (${Date.now().toString(36)})`,
@@ -389,7 +523,9 @@ async function journey(args) {
     await module.default(kit);
   } catch (caught) {
     error = caught;
-    await capture('failure').catch(() => {});
+    for (const opened of pageNames.keys()) {
+      await capture('failure', { page: opened }).catch(() => {});
+    }
   }
   await browser.close();
 
@@ -456,18 +592,21 @@ async function cleanup(args) {
     console.log(`run ${run}: no instance left to stop`);
   } else {
     const state = readState(run);
-    if (alive(state.pid)) {
-      stop(state.pid, 'SIGTERM');
-      for (let i = 0; i < 50 && alive(state.pid); i++)
-        await new Promise((done) => setTimeout(done, 100));
-      if (alive(state.pid)) stop(state.pid, 'SIGKILL');
+    const processes = [...(state.poker ? [state.poker] : []), state];
+    for (const { pid, url } of processes) {
+      if (alive(pid)) {
+        stop(pid, 'SIGTERM');
+        for (let i = 0; i < 50 && alive(pid); i++)
+          await new Promise((done) => setTimeout(done, 100));
+        if (alive(pid)) stop(pid, 'SIGKILL');
+      }
+      const stillAnswers = await fetch(`${url}/api/health`).then(
+        () => true,
+        () => false,
+      );
+      if (stillAnswers) fail(`${url} still answers after stopping pid ${pid}`);
+      console.log(`stopped pid ${pid} (${url})`);
     }
-    const stillAnswers = await fetch(`${state.url}/api/health`).then(
-      () => true,
-      () => false,
-    );
-    if (stillAnswers) fail(`${state.url} still answers after stopping pid ${state.pid}`);
-    console.log(`stopped pid ${state.pid} (${state.url})`);
   }
   rmSync(dirs.run, { recursive: true, force: true });
   const kept = existsSync(dirs.evidence) ? readdirSync(dirs.evidence) : [];
@@ -482,7 +621,12 @@ async function list() {
     const file = paths(run).state;
     if (!existsSync(file)) continue;
     const state = JSON.parse(readFileSync(file, 'utf8'));
-    console.log(`${run}\t${alive(state.pid) ? 'alive' : 'dead'}\t${state.url}\t${state.seed}`);
+    const poker = state.poker
+      ? `\tpoker ${alive(state.poker.pid) ? 'alive' : 'dead'} ${state.poker.url}`
+      : '';
+    console.log(
+      `${run}\t${alive(state.pid) ? 'alive' : 'dead'}\t${state.url}\t${state.seed}${poker}`,
+    );
   }
   return 0;
 }
