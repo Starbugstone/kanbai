@@ -51,6 +51,8 @@ const taskSchema = z.object({
 
 const nameSchema = z.string().min(1).max(60);
 const editSchema = z.object({
+  /** The task the edit was made on: refused when the table has moved on since. */
+  ref: z.string(),
   title: z.string().max(1000).optional(),
   description: z.string().max(100_000).optional(),
   definitionOfDone: z.string().max(20_000).optional(),
@@ -172,26 +174,34 @@ export function createPokerApp(options: PokerAppOptions) {
     .get('/api/events', (c) => {
       const token = c.req.query('token') ?? '';
       return streamSSE(c, async (stream) => {
+        // Registered before anything is awaited: a client can go away while `hello` is written.
+        const aborted = new Promise<void>((resolve) => {
+          stream.onAbort(resolve);
+          if (stream.aborted) resolve();
+        });
         const send = (event: RoomEvent) =>
           void stream
             .writeSSE({ event: event.type, data: JSON.stringify(eventData(event)) })
             .catch(() => undefined);
-        await stream.writeSSE({
+        void stream.writeSSE({
           event: 'hello',
           data: JSON.stringify({ playerId: room.playerIdOf(token) }),
         });
         const unsubscribe = room.subscribe(send);
         const disconnect = room.connect(token);
-        send({ type: 'state', snapshot: room.snapshot() });
-        send({ type: 'details', details: room.currentDetails() });
         const heartbeat = setInterval(
           () => void stream.write(': ping\n\n').catch(() => undefined),
           HEARTBEAT_MS,
         );
-        await new Promise<void>((resolve) => stream.onAbort(resolve));
-        clearInterval(heartbeat);
-        unsubscribe();
-        disconnect();
+        try {
+          send({ type: 'state', snapshot: room.snapshot() });
+          send({ type: 'details', details: room.currentDetails() });
+          await aborted;
+        } finally {
+          clearInterval(heartbeat);
+          unsubscribe();
+          disconnect();
+        }
       });
     })
     .post(
@@ -266,6 +276,9 @@ export function createPokerApp(options: PokerAppOptions) {
         return errorResponse(c, 409, 'no-task', 'Pick a task first.');
       }
       const edit = c.req.valid('json');
+      if (edit.ref !== task.ref) {
+        return errorResponse(c, 409, 'task-changed', 'The table has moved on to another task.');
+      }
       const definitionOfDone = edit.definitionOfDone
         ?.split(/\r?\n/)
         .map((line) => line.trim())
@@ -324,20 +337,25 @@ export function createPokerApp(options: PokerAppOptions) {
     })
     .post(
       '/api/host/decide',
-      json(z.object({ points: z.number().min(0).max(1000) })),
+      json(z.object({ ref: z.string(), points: z.number().min(0).max(1000) })),
       async (c) => {
         const task = room.currentTask();
         if (task === null) {
           return errorResponse(c, 409, 'no-task', 'Pick a task before deciding.');
         }
+        const { ref, points } = c.req.valid('json');
+        if (ref !== task.ref) {
+          return errorResponse(c, 409, 'task-changed', 'The table has moved on to another task.');
+        }
         if (deciding) {
           return errorResponse(c, 409, 'deciding', 'The estimate is being written.');
         }
         deciding = true;
+        const session = room.session();
         try {
-          const { points } = c.req.valid('json');
           const written = await kanbai.setStoryPoints(task, points);
-          room.recordDecision(written, points);
+          // A session closed during the write keeps the estimate on the issue, not in its history.
+          if (room.session() === session) room.recordDecision(written, points);
           return c.json({ task: written });
         } finally {
           deciding = false;

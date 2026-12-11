@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PRIORITIES } from '@kanbai/poker-server/protocol';
+import { PRIORITIES, type TaskDetails } from '@kanbai/poker-server/protocol';
 import { computed, ref, watch } from 'vue';
 import { pointsLabel } from '../cards.js';
 import { renderMarkdown } from '../markdown.js';
@@ -19,6 +19,11 @@ const details = computed(() => state.value?.details ?? null);
 const editing = ref(false);
 const saving = ref(false);
 const draft = ref({ title: '', type: '', priority: '', description: '', definitionOfDone: '' });
+/**
+ * The issue as it was when editing started. The draft is compared with it, and it is the base
+ * KanbAI checks: an edit made meanwhile by someone else is then refused, not overwritten.
+ */
+let baseline: TaskDetails | null = null;
 
 const description = computed(() =>
   details.value === null || details.value.description.trim() === ''
@@ -41,6 +46,7 @@ watch(
 
 function startEditing() {
   if (details.value === null) return;
+  baseline = details.value;
   draft.value = {
     title: details.value.title,
     type: details.value.type ?? '',
@@ -52,7 +58,7 @@ function startEditing() {
 }
 
 async function save() {
-  const current = details.value;
+  const current = baseline;
   if (current === null || saving.value) return;
   const changed = <K extends keyof typeof draft.value>(key: K, before: string) =>
     draft.value[key] !== before ? { [key]: draft.value[key] } : {};
@@ -69,6 +75,7 @@ async function save() {
   }
   saving.value = true;
   const saved = await room.host('POST', 'details', {
+    ref: current.ref,
     ...body,
     base: {
       title: current.title,

@@ -83,6 +83,7 @@ export class Room {
   private cancelTimer: () => void = () => undefined;
   private nextPlayerId = 1;
   private nextEventId = 1;
+  private sessionNumber = 1;
 
   constructor(options: RoomOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -120,6 +121,11 @@ export class Room {
     };
   }
 
+  /** Changes each time the facilitator ends the session. */
+  session(): number {
+    return this.sessionNumber;
+  }
+
   currentDetails(): DetailsState | null {
     return this.details;
   }
@@ -135,6 +141,7 @@ export class Room {
 
   /** Ends the session: everyone leaves, and the room forgets its tasks and decisions. */
   close(): void {
+    this.sessionNumber++;
     this.stopTimer();
     this.isOpen = false;
     this.name = null;
@@ -187,10 +194,17 @@ export class Room {
     player.connections++;
     player.lastSeen = this.now();
     if (player.connections === 1) this.changed();
+    let connected = true;
     return () => {
+      if (!connected) return;
+      connected = false;
       player.connections--;
       player.lastSeen = this.now();
-      if (player.connections === 0 && this.players.get(token) === player) this.changed();
+      if (player.connections === 0 && this.players.get(token) === player) {
+        this.changed();
+        // The others may all have voted already: the one who left was the last card awaited.
+        this.revealIfEveryoneVoted();
+      }
     };
   }
 

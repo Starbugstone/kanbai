@@ -34,7 +34,8 @@ const SEED: FakeForgeSeed = {
   ],
 };
 
-async function setup() {
+/** `beforeWrite` runs while the poker server waits on a KanbAI write. */
+async function setup(options: { beforeWrite?: (room: Room) => void } = {}) {
   let config: UserConfig = {
     version: 1,
     repos: [{ forge: 'github', host: 'github.com', path: 'acme/api' }],
@@ -54,7 +55,10 @@ async function setup() {
   const kanbaiApp = createApp({ services, log: () => undefined });
   const kanbai = createKanbaiClient({
     baseUrl: KANBAI,
-    fetch: (input, init) => Promise.resolve(kanbaiApp.request(input, init)),
+    fetch: (input, init) => {
+      if (init?.method !== undefined && init.method !== 'GET') options.beforeWrite?.(room);
+      return Promise.resolve(kanbaiApp.request(input, init));
+    },
   });
   const room = new Room();
   room.open('Refinement');
@@ -147,7 +151,7 @@ describe('poker app', () => {
 
     expect((await host('/api/host/queue', { tasks })).status).toBe(204);
     expect(room.snapshot().task?.ref).toBe('acme/api#1');
-    const decided = await host('/api/host/decide', { points: 5 });
+    const decided = await host('/api/host/decide', { ref: 'acme/api#1', points: 5 });
 
     expect(decided.status).toBe(200);
     expect((await kanbaiTask()).estimate).toBe(5);
@@ -160,7 +164,7 @@ describe('poker app', () => {
   it('passes on what KanbAI refuses, and needs a task to decide', async () => {
     const { host, room, kanbaiTask } = await setup();
 
-    const noTask = await host('/api/host/decide', { points: 3 });
+    const noTask = await host('/api/host/decide', { ref: 'acme/api#1', points: 3 });
     expect(noTask.status).toBe(409);
     expect((await errorOf(noTask)).code).toBe('no-task');
 
@@ -176,11 +180,91 @@ describe('poker app', () => {
       estimate: null,
       missingStoryPoints: true,
     });
-    const refused = await host('/api/host/decide', { points: 3 });
+    const refused = await host('/api/host/decide', { ref: 'acme/web#1', points: 3 });
     expect(refused.status).toBe(422);
     expect((await errorOf(refused)).code).toBe('not-followed');
     expect((await kanbaiTask()).estimate).toBeNull();
     expect(room.snapshot()).toMatchObject({ task: { ref: 'acme/web#1' }, decisions: [] });
+  });
+
+  it('refuses a decision or an edit made for a task the table has left', async () => {
+    const { room, host, kanbaiTask } = await setup();
+    room.startTask({
+      ...TASK,
+      ref: 'acme/api#2',
+      number: 2,
+      url: 'https://github.com/acme/api/issues/2',
+    });
+
+    const decided = await host('/api/host/decide', { ref: 'acme/api#1', points: 13 });
+    expect(decided.status).toBe(409);
+    expect((await errorOf(decided)).code).toBe('task-changed');
+    const edited = await host('/api/host/details', {
+      ref: 'acme/api#1',
+      priority: 'critical',
+      base: { title: 'Export the report', description: 'Context.', definitionOfDone: null },
+    });
+    expect(edited.status).toBe(409);
+    expect((await errorOf(edited)).code).toBe('task-changed');
+    expect(await kanbaiTask()).toMatchObject({ estimate: null, priority: 'normal' });
+    expect(room.snapshot().decisions).toEqual([]);
+  });
+
+  it('keeps a session closed during the write out of the next one', async () => {
+    const { room, host, kanbaiTask } = await setup({
+      beforeWrite: (writing) => {
+        writing.close();
+        writing.open('Next sprint');
+      },
+    });
+    await host('/api/host/task', { task: TASK });
+
+    const decided = await host('/api/host/decide', { ref: 'acme/api#1', points: 8 });
+
+    expect(decided.status).toBe(200);
+    expect((await kanbaiTask()).estimate).toBe(8);
+    expect(room.snapshot().decisions).toEqual([]);
+  });
+
+  it('reveals when the last player still to vote goes offline', async () => {
+    const { app, room, send, join } = await setup();
+    const tokens = [await join('Ada'), await join('Bob'), await join('Cy')];
+    const streams = await Promise.all(
+      tokens.map(async (token) => {
+        const controller = new AbortController();
+        const response = await app.request(`${POKER}/api/events?token=${token}`, {
+          signal: controller.signal,
+        });
+        const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+        await reader.read();
+        return { controller, reader };
+      }),
+    );
+    await vi.waitFor(() => expect(room.snapshot().players.every((p) => p.online)).toBe(true));
+
+    await send('/api/vote', { card: '3' }, { 'x-poker-player': tokens[0] ?? '' });
+    await send('/api/vote', { card: '5' }, { 'x-poker-player': tokens[1] ?? '' });
+    expect(room.snapshot().phase).toBe('voting');
+    await streams[2]?.reader.cancel();
+
+    await vi.waitFor(() => expect(room.snapshot().phase).toBe('revealed'));
+    for (const stream of streams) stream.controller.abort();
+  });
+
+  it('forgets a stream the client dropped before it started', async () => {
+    const { app, room, join } = await setup();
+    const token = await join('Ada');
+    const listenersBefore = (room as unknown as { listeners: Set<unknown> }).listeners.size;
+
+    for (let i = 0; i < 5; i++) {
+      const response = await app.request(`${POKER}/api/events?token=${token}`);
+      await response.body?.cancel();
+    }
+
+    await vi.waitFor(() => {
+      expect((room as unknown as { listeners: Set<unknown> }).listeners.size).toBe(listenersBefore);
+      expect(room.snapshot().players[0]?.online).toBe(false);
+    });
   });
 
   it('streams the room: who you are, then its state', async () => {
@@ -259,6 +343,7 @@ describe('poker app', () => {
     await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
 
     const edited = await host('/api/host/details', {
+      ref: 'acme/api#1',
       title: 'Export the report as PDF',
       definitionOfDone: '- [ ] It exports\n\nA PDF opens',
       priority: 'high',
@@ -288,6 +373,7 @@ describe('poker app', () => {
     await vi.waitFor(() => expect(room.currentDetails()?.loading).toBe(false));
 
     const refused = await host('/api/host/details', {
+      ref: 'acme/api#1',
       title: 'Mine',
       base: { title: 'An older title', description: 'Context.', definitionOfDone: null },
     });
