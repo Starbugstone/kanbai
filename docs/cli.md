@@ -453,7 +453,7 @@ default. When you already hold a seat the room still knows, it is kept and nothi
 
 Waits until a task on the table needs your card (voting, not voted yet, not watching), then prints
 `PokerTaskOutput` as `kanbai poker task` does. It asks the room every 2 seconds, which also keeps the
-seat in use. `--timeout` (default 900, at most 86400) ends it with exit 1 `wait-timeout`. Exits 1
+seat in use: the room removes an AI seat that makes no request for 3 minutes. `--timeout` (default 900, at most 86400) ends it with exit 1 `wait-timeout`. Exits 1
 with `room-closed` when the facilitator closes the room, `not-seated` without a seat.
 
 ### `kanbai poker vote <card> [--reason <text>] [--round <number>] [--url <url>]`
