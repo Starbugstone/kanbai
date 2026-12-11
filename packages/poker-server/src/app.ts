@@ -41,7 +41,8 @@ const taskSchema = z.object({
   path: z.string().regex(/^[\w.-]+(\/[\w.-]+)+$/),
   number: z.number().int().positive(),
   title: z.string().max(1000),
-  url: z.url(),
+  // Every player opens it: `javascript:` or `data:` would run in their page.
+  url: z.url({ protocol: /^https?$/ }),
   type: z.string().nullable(),
   priority: z.string(),
   estimate: z.number().nullable(),

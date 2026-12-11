@@ -220,6 +220,21 @@ describe('poker app', () => {
     expect(room.snapshot()).toMatchObject({ open: true, name: 'Sprint 12' });
   });
 
+  it('refuses a task whose link is not a web page, since every player opens it', async () => {
+    const { room, host } = await setup();
+
+    const refused = await host('/api/host/task', {
+      task: { ...TASK, url: 'javascript:alert(document.cookie)' },
+    });
+    expect(refused.status).toBe(400);
+    const queued = await host('/api/host/queue', {
+      tasks: [{ ...TASK, url: 'data:text/html,<script>alert(1)</script>' }],
+    });
+    expect(queued.status).toBe(400);
+    expect(room.currentTask()).toBeNull();
+    expect(room.snapshot().queue).toEqual([]);
+  });
+
   it('reads the issue of the current task for everyone, with the types the host can pick', async () => {
     const { room, host } = await setup();
 

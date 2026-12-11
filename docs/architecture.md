@@ -42,15 +42,17 @@ All UI text, generated forge content, code and docs are in **English**.
 
 ## Packages
 
-| Path              | Name             | Content                                                                                                                                                                    |
-| ----------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | `@kanbai/core`   | Domain types, label conventions, `.kanbai.yaml`, issue template, comment formats, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.            |
-| `packages/forges` | `@kanbai/forges` | GitHub and GitLab implementations of `ForgeClient`, token discovery through `gh` / `glab`, `createServices` (composition root of the CLI and the server), `describeError`. |
-| `packages/server` | `@kanbai/server` | Hono app exposing the services as a JSON API, serving the built web app. Exports its `AppType` for `hc`.                                                                   |
-| `packages/web`    | `@kanbai/web`    | Vue app.                                                                                                                                                                   |
-| `packages/cli`    | `kanbai`         | The only published package. Bin `kanbai`: task, repo and sprint commands, which need no server, and `kanbai serve` (starts the server with the bundled web app).           |
+| Path                    | Name                   | Content                                                                                                                                                                    |
+| ----------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`         | `@kanbai/core`         | Domain types, label conventions, `.kanbai.yaml`, issue template, comment formats, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.            |
+| `packages/forges`       | `@kanbai/forges`       | GitHub and GitLab implementations of `ForgeClient`, token discovery through `gh` / `glab`, `createServices` (composition root of the CLI and the server), `describeError`. |
+| `packages/server`       | `@kanbai/server`       | Hono app exposing the services as a JSON API, serving the built web app. Exports its `AppType` for `hc`.                                                                   |
+| `packages/web`          | `@kanbai/web`          | Vue app.                                                                                                                                                                   |
+| `packages/cli`          | `kanbai`               | The only published package. Bin `kanbai`: task, repo and sprint commands, which need no server, and `kanbai serve` (starts the server with the bundled web app).           |
+| `packages/poker-server` | `@kanbai/poker-server` | Scrum poker room for the LAN (Hono, in memory, live updates by SSE). Reads the backlog and writes estimates through KanbAI's HTTP API; holds no forge token. Private.      |
+| `packages/poker-web`    | `@kanbai/poker-web`    | Vue app of the poker room, served by `poker-server`. Private.                                                                                                              |
 
-Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code.
+Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code. `poker-server` reaches KanbAI over HTTP only (its dev and test dependencies on `core`, `forges` and `server` start a KanbAI on the fake forge); `poker-web` imports only `@kanbai/poker-server/protocol`, which has no Node import.
 
 ## Reusing the legacy app
 

@@ -128,8 +128,11 @@ Later examples show `{ "task": { … }, "warnings": [] }` for that body.
 ### `GET /api/health`
 
 ```json
-{ "ok": true, "name": "KanbAI", "mode": "real" }
+{ "ok": true, "name": "KanbAI", "mode": "real", "pokerUrl": null }
 ```
+
+`pokerUrl` is the scrum poker link of `KANBAI_POKER_URL` (the facilitator link, with its host key),
+`null` when unset. The web app shows it in its navigation.
 
 ### `GET /api/me`
 
