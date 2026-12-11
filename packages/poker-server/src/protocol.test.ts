@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { voteStats, type Card, type PlayerView } from './protocol.js';
+import {
+  AVATARS,
+  EMOTES,
+  NUDGE,
+  THROWABLES,
+  voteStats,
+  type Card,
+  type PlayerView,
+} from './protocol.js';
 
 function played(...cards: (Card | null)[]): PlayerView[] {
   return cards.map((card, index) => ({
     id: `p${String(index + 1)}`,
     name: `Player ${String(index + 1)}`,
-    avatar: '🦊',
+    avatar: 'fox',
     online: true,
     spectator: false,
     voted: card !== null,
@@ -56,5 +64,16 @@ describe('voteStats', () => {
     expect(voteStats(played('2', '5')).mood).toBe('normal');
     expect(voteStats(played('coffee', 'coffee', '3')).mood).toBe('coffee');
     expect(voteStats(played('?', '?', '3')).mood).toBe('clueless');
+  });
+});
+
+describe('ids', () => {
+  it('names every avatar, throwable and emote with a unique lower-case id', () => {
+    for (const ids of [AVATARS, THROWABLES, EMOTES]) {
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const id of ids) expect(id).toMatch(/^[a-z]+$/);
+    }
+    expect(AVATARS).toHaveLength(32);
+    expect(THROWABLES).toContain(NUDGE);
   });
 });

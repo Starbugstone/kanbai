@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RoomSnapshot, TaskSummary } from './protocol.js';
+import { EMOTES, THROWABLES, type RoomSnapshot, type TaskSummary } from './protocol.js';
 import { Room, type RoomEvent } from './room.js';
 
 function task(number: number): TaskSummary {
@@ -129,13 +129,13 @@ describe('Room', () => {
     join('Bob');
     const bobId = last().players[1]?.id ?? '';
 
-    for (let i = 0; i < 6; i++) room.react(ada, bobId, '🍅');
-    expect(() => room.react(ada, bobId, '🍅')).toThrow('Easy there');
+    for (let i = 0; i < 6; i++) room.react(ada, bobId, THROWABLES[0]);
+    expect(() => room.react(ada, bobId, THROWABLES[0])).toThrow('Easy there');
     tick(2_000);
-    room.react(ada, bobId, '🎯');
+    room.react(ada, bobId, THROWABLES[1]);
 
     expect(events.filter((event) => event.type === 'reaction')).toHaveLength(7);
-    expect(() => room.react(ada, 'nobody', '🍅')).toThrow('left the room');
+    expect(() => room.react(ada, 'nobody', THROWABLES[0])).toThrow('left the room');
   });
 
   it('prunes players offline for too long, and keeps the connected ones', () => {
@@ -204,8 +204,8 @@ describe('Room', () => {
     const { room, events, join } = setup();
     const ada = join('Ada');
 
-    for (let i = 0; i < 6; i++) room.emote(ada, '👏');
-    expect(() => room.emote(ada, '🔥')).toThrow('Easy there');
+    for (let i = 0; i < 6; i++) room.emote(ada, EMOTES[0]);
+    expect(() => room.emote(ada, EMOTES[1])).toThrow('Easy there');
     expect(events.filter((event) => event.type === 'emote')).toHaveLength(6);
   });
 

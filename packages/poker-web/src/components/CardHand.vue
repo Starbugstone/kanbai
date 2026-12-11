@@ -2,11 +2,14 @@
 import { DECK, EMOTES, type Card } from '@kanbai/poker-server/protocol';
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { CARD_INPUT_WAIT_MS, readCardInput, settleCardInput } from '../cardInput.js';
+import { artLabel } from '../art/index.js';
 import { cardLabel } from '../cards.js';
+import ArtImage from './ArtImage.vue';
+import CardFace from './CardFace.vue';
 
 /** The deck in front of the player. Click a card, or type it (`5`, `13`, `.5`, `?`, `c`). */
 const props = defineProps<{ selected: Card | null; locked: boolean }>();
-const emit = defineEmits<{ play: [card: Card | null]; emote: [emoji: string] }>();
+const emit = defineEmits<{ play: [card: Card | null]; emote: [emote: string] }>();
 
 const hint = computed(() =>
   props.locked ? 'Cards are on the table' : 'Pick a card, or type it: 5, 13, .5, ?, c',
@@ -65,7 +68,8 @@ onBeforeUnmount(() => {
         :data-card="card"
         :disabled="locked"
         :aria-pressed="card === selected"
-        class="flex h-16 w-11 cursor-pointer items-center justify-center rounded-lg border-2 bg-card text-lg font-bold text-card-text shadow-sm transition-all duration-150 enabled:hover:-translate-y-1.5 enabled:hover:shadow-md disabled:cursor-not-allowed sm:h-20 sm:w-14 sm:text-xl"
+        :aria-label="cardLabel(card)"
+        class="hand-card flex h-16 w-11 cursor-pointer items-center justify-center rounded-lg border-2 bg-card text-lg font-bold text-card-text shadow-sm enabled:hover:-translate-y-1.5 enabled:hover:shadow-md enabled:active:scale-95 disabled:cursor-not-allowed sm:h-20 sm:w-14 sm:text-xl"
         :class="
           card === selected
             ? '-translate-y-3 border-accent shadow-lg ring-2 ring-accent/30'
@@ -73,20 +77,23 @@ onBeforeUnmount(() => {
         "
         @click="play(card)"
       >
-        {{ cardLabel(card) }}
+        <CardFace :card="card" :size="30" />
       </button>
     </div>
     <div class="mx-auto mt-2 flex max-w-4xl items-center justify-center gap-3">
       <p class="text-xs text-text-muted">{{ hint }}</p>
-      <div class="flex gap-0.5" role="group" aria-label="Emotes">
+      <div class="flex gap-1" role="group" aria-label="Emotes">
         <button
-          v-for="emoji in EMOTES"
-          :key="emoji"
+          v-for="emote in EMOTES"
+          :key="emote"
           type="button"
-          class="cursor-pointer rounded-full px-1 text-lg transition hover:-translate-y-0.5 hover:scale-125 active:scale-90"
-          @click="emit('emote', emoji)"
+          :data-emote="emote"
+          class="icon-button h-9 w-9"
+          :title="artLabel('emotes', emote)"
+          :aria-label="artLabel('emotes', emote)"
+          @click="emit('emote', emote)"
         >
-          {{ emoji }}
+          <ArtImage kind="emotes" :name="emote" :size="28" decorative />
         </button>
       </div>
     </div>

@@ -61,7 +61,7 @@ export function createRoom() {
   const credentials = () => ({ player: token.value, host: hostKey.value });
 
   watch(token, (value) => store(STORAGE.token, value));
-  watch(hostKey, (value) => store(STORAGE.host, value));
+  watch(hostKey, (value) => store(STORAGE.host, value), { immediate: true });
   watch(
     () => [snapshot.value?.round, me.value?.voted] as const,
     ([round, voted], previous) => {
@@ -92,7 +92,7 @@ export function createRoom() {
       if (token.value !== null && !next.players.some((player) => player.id === playerId.value)) {
         token.value = null;
         playerId.value = null;
-        toast(next.open ? 'You left the table.' : 'The facilitator ended the session. 👋');
+        toast(next.open ? 'You left the table.' : 'The facilitator ended the session.');
       }
     });
     source.addEventListener('details', (event) => {

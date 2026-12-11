@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import { AVATARS, MAX_NAME_LENGTH, MAX_ROOM_NAME_LENGTH } from '@kanbai/poker-server/protocol';
 import { computed, ref, watch } from 'vue';
+import { artLabel, avatarOrRandom } from '../art/index.js';
 import { useRoom } from '../room.js';
 import { sounds } from '../sounds.js';
 import { toastError } from '../toasts.js';
+import PlayerAvatar from './PlayerAvatar.vue';
 
 const room = useRoom();
 const name = ref(room.savedName);
-const avatar = ref<string>(
-  AVATARS.find((emoji) => emoji === room.savedAvatar) ??
-    AVATARS[Math.floor(Math.random() * AVATARS.length)] ??
-    '🐐',
-);
+const avatar = ref(avatarOrRandom(room.savedAvatar));
 const roomName = ref(
   `Refinement · ${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}`,
 );
@@ -117,23 +115,30 @@ watch(open, (isOpen) => {
         placeholder="Ada"
       />
 
-      <p class="mt-4 text-xs font-medium text-text-secondary">Your seat buddy</p>
-      <div class="mt-1 grid grid-cols-8 gap-1">
+      <div class="mt-4 flex items-center justify-between">
+        <p id="buddy-label" class="text-xs font-medium text-text-secondary">Your seat buddy</p>
+        <p class="text-xs font-medium text-text" aria-live="polite">
+          {{ artLabel('avatars', avatar) }}
+        </p>
+      </div>
+      <div
+        class="mt-2 grid grid-cols-8 justify-items-center gap-x-1 gap-y-2"
+        role="group"
+        aria-labelledby="buddy-label"
+      >
         <button
-          v-for="emoji in AVATARS"
-          :key="emoji"
+          v-for="option in AVATARS"
+          :key="option"
           type="button"
           :disabled="waiting"
-          class="flex h-9 cursor-pointer items-center justify-center rounded-control border text-xl transition-transform hover:scale-125 hover:-rotate-6 disabled:cursor-default"
-          :class="
-            emoji === avatar
-              ? 'border-accent bg-accent-soft'
-              : 'border-transparent bg-surface-muted'
-          "
-          :aria-pressed="emoji === avatar"
-          @click="avatar = emoji"
+          :data-avatar="option"
+          class="avatar-option"
+          :aria-pressed="option === avatar"
+          :aria-label="artLabel('avatars', option)"
+          :title="artLabel('avatars', option)"
+          @click="avatar = option"
         >
-          {{ emoji }}
+          <PlayerAvatar :avatar="option" :size="40" :mine="option === avatar" decorative />
         </button>
       </div>
 

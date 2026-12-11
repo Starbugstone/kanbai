@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { AVATARS, type Card } from '@kanbai/poker-server/protocol';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import ArtImage from './components/ArtImage.vue';
 import CardHand from './components/CardHand.vue';
 import JoinScreen from './components/JoinScreen.vue';
+import PlayerAvatar from './components/PlayerAvatar.vue';
 import PokerTable from './components/PokerTable.vue';
 import SidePanel from './components/SidePanel.vue';
 import { flyCard } from './effects.js';
@@ -20,8 +22,8 @@ onMounted(() => room.start());
 onBeforeUnmount(() => room.stop());
 
 function cycleAvatar() {
-  const current = AVATARS.findIndex((emoji) => emoji === me.value?.avatar);
-  void room.updateProfile({ avatar: AVATARS[(current + 1) % AVATARS.length] ?? '🦊' });
+  const current = AVATARS.findIndex((avatar) => avatar === me.value?.avatar);
+  void room.updateProfile({ avatar: AVATARS[(current + 1) % AVATARS.length] ?? AVATARS[0] });
 }
 
 function play(card: Card | null) {
@@ -47,7 +49,10 @@ function rename(event: Event) {
 
   <div v-else class="flex min-h-screen flex-col">
     <header class="flex items-center gap-3 border-b border-border bg-surface px-4 py-2">
-      <p class="text-base font-semibold">🃏 KanbAI Poker</p>
+      <p class="flex items-center gap-1.5 text-base font-semibold">
+        <ArtImage kind="misc" name="chip" :size="24" decorative />
+        KanbAI Poker
+      </p>
       <p
         v-if="snapshot?.name"
         class="hidden truncate text-sm text-text-secondary sm:block"
@@ -64,12 +69,26 @@ function rename(event: Event) {
       <div class="ml-auto flex items-center gap-2">
         <button
           type="button"
-          class="cursor-pointer rounded-control px-1 text-base transition hover:scale-110"
+          class="icon-button h-7 w-7 text-text-secondary"
           :title="muted ? 'Sounds off' : 'Sounds on'"
+          :aria-label="muted ? 'Sounds off' : 'Sounds on'"
           :aria-pressed="!muted"
           @click="muted = !muted"
         >
-          {{ muted ? '🔇' : '🔊' }}
+          <svg
+            viewBox="0 0 24 24"
+            class="h-[18px] w-[18px]"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" />
+            <path v-if="muted" d="M16 9.5l5 5m0-5l-5 5" />
+            <path v-else d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+          </svg>
         </button>
         <label
           v-if="me"
@@ -87,11 +106,12 @@ function rename(event: Event) {
         <button
           v-if="me"
           type="button"
-          class="cursor-pointer rounded-control px-1 text-xl transition hover:scale-110"
+          class="cursor-pointer rounded-full transition-transform duration-150 hover:scale-110 active:scale-95"
           title="Change your seat buddy"
+          aria-label="Change your seat buddy"
           @click="cycleAvatar"
         >
-          {{ me.avatar }}
+          <PlayerAvatar :key="me.avatar" class="pop-in" :avatar="me.avatar" :size="28" />
         </button>
         <input
           v-if="me && profileOpen"

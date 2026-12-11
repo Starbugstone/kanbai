@@ -9,7 +9,8 @@ const API_DEV_ORIGIN = `http://127.0.0.1:${process.env.POKER_DEV_PORT?.trim() ||
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
   resolve: { conditions: ['@kanbai/source', ...defaultClientConditions] },
-  build: { license: { fileName: 'THIRD-PARTY-LICENSES.md' } },
+  // The illustrations (`src/art`) stay separate files: a seat loads its own portrait, not all 32.
+  build: { license: { fileName: 'THIRD-PARTY-LICENSES.md' }, assetsInlineLimit: 0 },
   server: {
     host: process.env.POKER_DEV_HOST?.trim() || 'localhost',
     proxy: { '/api': { target: API_DEV_ORIGIN } },

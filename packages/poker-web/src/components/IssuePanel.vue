@@ -128,7 +128,7 @@ async function save() {
           class="cursor-pointer rounded-control border border-border-strong px-2 py-0.5 text-xs font-medium hover:bg-surface-hover"
           @click="startEditing"
         >
-          ✏️ Edit
+          Edit
         </button>
       </div>
 

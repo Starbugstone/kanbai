@@ -9,24 +9,37 @@ import {
   type Decision,
   type Mood,
   type PlayerView,
+  type Throwable,
 } from '@kanbai/poker-server/protocol';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { preloadArt } from '../art/index.js';
 import { cardLabel, pointsLabel } from '../cards.js';
-import { confetti, floatEmote, throwEmoji } from '../effects.js';
+import { confetti, floatEmote, throwItem } from '../effects.js';
 import { useRoom } from '../room.js';
 import { sounds } from '../sounds.js';
 import { toast } from '../toasts.js';
+import ArtImage from './ArtImage.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 import PlayingCard from './PlayingCard.vue';
 
 const COUNTDOWN_STEP_MS = 200;
 const FLIP_STAGGER_MS = 70;
 const BOUNCE_MS = 450;
 
-const MOODS: Record<Exclude<Mood, 'normal'>, { emoji: string; text: string }> = {
-  consensus: { emoji: '🎉', text: 'Consensus!' },
-  spicy: { emoji: '🌶️', text: 'Spicy round! Talk it out.' },
-  coffee: { emoji: '☕', text: 'Coffee break?' },
-  clueless: { emoji: '🤷', text: 'Nobody knows. Dig into it!' },
+const MOODS: Record<Exclude<Mood, 'normal'>, string> = {
+  consensus: 'Consensus!',
+  spicy: 'Spicy round! Talk it out.',
+  coffee: 'Coffee break?',
+  clueless: 'Nobody knows. Dig into it!',
+};
+
+const THROW_LABELS: Record<Throwable, string> = {
+  tomato: 'Throw a tomato',
+  target: 'Throw a dartboard',
+  heart: 'Send a heart',
+  rocket: 'Launch a rocket',
+  roll: 'Throw a toilet roll',
+  alarm: 'Nudge: pick a card!',
 };
 
 const room = useRoom();
@@ -40,13 +53,21 @@ const isMe = (player: PlayerView) => player.id === room.playerId.value;
 const countdown = ref<number | null>(null);
 const flipped = ref(snapshot.value?.phase === 'revealed');
 const stats = computed(() => voteStats(players.value));
-const mood = computed(() => (stats.value.mood === 'normal' ? null : MOODS[stats.value.mood]));
+const mood = computed(() =>
+  stats.value.mood === 'normal' ? null : { name: stats.value.mood, text: MOODS[stats.value.mood] },
+);
 const deciding = ref(false);
 const throwAt = ref<PlayerView | null>(null);
 const bouncing = ref(new Set<string>());
 const stamped = ref<Decision | null>(null);
 const now = ref(Date.now());
 let timers: ReturnType<typeof setTimeout>[] = [];
+
+/** Seats are tighter on a phone: smaller portraits there. */
+const wide = window.matchMedia('(min-width: 640px)');
+const seatSize = ref(wide.matches ? 48 : 36);
+const resize = () => (seatSize.value = wide.matches ? 48 : 36);
+wide.addEventListener('change', resize);
 
 const clock = setInterval(() => (now.value = Date.now()), 250);
 
@@ -173,21 +194,23 @@ const nameOf = (id: string) => players.value.find((player) => player.id === id)?
 
 const stopReactions = room.onReaction((reaction) => {
   sounds.whoosh();
-  throwEmoji(reaction.emoji, seatOf(reaction.from), seatOf(reaction.to), () => {
+  void throwItem(reaction.emoji, seatOf(reaction.from), seatOf(reaction.to), () => {
     if (reaction.emoji === NUDGE) sounds.nudge();
     else sounds.splat();
   });
   if (reaction.emoji === NUDGE && reaction.to === room.playerId.value) {
-    toast(`⏰ ${nameOf(reaction.from)} says: pick a card!`);
+    toast(`${nameOf(reaction.from)} says: pick a card!`);
   }
 });
 const stopEmotes = room.onEmote((emote) => {
   sounds.pop();
-  floatEmote(emote.emoji, seatOf(emote.from));
+  void floatEmote(emote.emoji, seatOf(emote.from));
 });
+onMounted(() => preloadArt(['throwables', 'emotes', 'misc']));
 onBeforeUnmount(() => {
   stopReactions();
   stopEmotes();
+  wide.removeEventListener('change', resize);
   clearInterval(clock);
   timers.forEach(clearTimeout);
 });
@@ -197,10 +220,10 @@ function pickTarget(player: PlayerView) {
   throwAt.value = throwAt.value?.id === player.id ? null : player;
 }
 
-async function throwAtTarget(emoji: string) {
+async function throwAtTarget(item: Throwable) {
   const target = throwAt.value;
   throwAt.value = null;
-  if (target !== null) await room.react(target.id, emoji);
+  if (target !== null) await room.react(target.id, item);
 }
 
 function names(list: readonly PlayerView[]): string {
@@ -211,7 +234,7 @@ async function decide(points: number) {
   const task = snapshot.value?.task;
   if (task == null || deciding.value) return;
   deciding.value = true;
-  const written = await room.host('POST', 'decide', { points });
+  const written = await room.host('POST', 'decide', { points, ref: task.ref });
   deciding.value = false;
   if (written !== null) toast(`${pointsLabel(points)} SP written to ${task.ref}`, 'success');
 }
@@ -306,25 +329,20 @@ async function decide(points: number) {
                 :title="`Reveal in ${String(seconds)} seconds`"
                 @click="room.host('POST', 'timer', { seconds })"
               >
-                ⏳ {{ seconds }}s
+                {{ seconds }}s
               </button>
             </template>
           </div>
         </template>
 
         <template v-else>
-          <p v-if="mood" class="pop-in text-2xl font-black text-gold">
-            <span class="relative inline-block">
-              {{ mood.emoji }}
-              <span
-                v-if="stats.mood === 'coffee'"
-                class="steam absolute -top-3 left-1/2 text-sm text-felt-muted"
-                aria-hidden="true"
-              >
-                ~
-              </span>
-            </span>
-            {{ mood.text }}
+          <p
+            v-if="mood"
+            :data-mood="mood.name"
+            class="flex items-center justify-center gap-2 text-lg leading-tight font-black text-gold sm:text-2xl"
+          >
+            <ArtImage class="mood-badge" kind="moods" :name="mood.name" :size="40" decorative />
+            <span class="pop-in">{{ mood.text }}</span>
           </p>
           <p v-if="stats.average !== null" class="text-sm">
             avg <strong class="text-lg">{{ stats.average }}</strong> · median
@@ -332,9 +350,13 @@ async function decide(points: number) {
           </p>
           <p
             v-if="stats.lowest.length > 0 && stats.highest.length > 0"
-            class="max-w-md text-xs text-felt-muted"
+            class="flex max-w-md flex-wrap items-center justify-center gap-1 text-xs text-felt-muted"
           >
-            🔻 {{ names(stats.lowest) }} vs 🔺 {{ names(stats.highest) }}
+            <ArtImage kind="misc" name="low" :size="14" />
+            {{ names(stats.lowest) }}
+            <span class="opacity-70">vs</span>
+            <ArtImage kind="misc" name="high" :size="14" />
+            {{ names(stats.highest) }}
           </p>
 
           <div v-if="room.isHost.value" class="mt-1 flex flex-col items-center gap-1.5">
@@ -395,8 +417,8 @@ async function decide(points: number) {
       :class="seat.below ? 'flex-col-reverse' : 'flex-col'"
       :style="{ left: seat.left, top: seat.top }"
     >
-      <div v-if="seat.player.spectator" class="flex h-12 w-9 items-center justify-center text-xl">
-        👀
+      <div v-if="seat.player.spectator" class="flex h-12 w-9 items-center justify-center">
+        <ArtImage kind="emotes" name="eyes" :size="28" label="Just watching" />
       </div>
       <div v-else class="relative">
         <PlayingCard
@@ -417,7 +439,7 @@ async function decide(points: number) {
       <button
         type="button"
         :data-seat="seat.player.id"
-        class="pop-in relative flex flex-col items-center rounded-card px-1.5 py-0.5 transition"
+        class="pop-in relative flex flex-col items-center rounded-card px-1.5 py-0.5 transition-[transform,opacity,filter] duration-200"
         :class="[
           seat.player.online ? '' : 'opacity-40 grayscale',
           isMe(seat.player) ? 'cursor-default' : 'cursor-pointer hover:scale-110',
@@ -425,47 +447,52 @@ async function decide(points: number) {
         :title="isMe(seat.player) ? 'You' : `Throw something at ${seat.player.name}`"
         @click="pickTarget(seat.player)"
       >
-        <span
-          v-if="leaders.has(seat.player.id)"
-          class="wobble absolute -top-3.5 left-1/2 -ml-2 text-base"
-          :title="`Sharpshooter: ${String(seat.player.hits)} on target`"
-        >
-          👑
+        <span class="relative block" :class="bouncing.has(seat.player.id) ? 'bounce' : ''">
+          <PlayerAvatar :avatar="seat.player.avatar" :size="seatSize" :mine="isMe(seat.player)" />
+          <span
+            v-if="leaders.has(seat.player.id)"
+            class="crown absolute -top-4 left-1/2 -ml-[11px]"
+            :title="`Sharpshooter: ${String(seat.player.hits)} on target`"
+          >
+            <ArtImage kind="misc" name="crown" :size="22" label="Sharpshooter" />
+          </span>
+          <span
+            v-if="outliers.get(seat.player.id)"
+            class="pop-in absolute -right-2 -bottom-0.5 rounded-full bg-surface p-0.5 shadow-sm"
+            :title="outliers.get(seat.player.id) === 'high' ? 'Highest' : 'Lowest'"
+          >
+            <ArtImage
+              kind="misc"
+              :name="outliers.get(seat.player.id) === 'high' ? 'high' : 'low'"
+              :size="13"
+            />
+          </span>
         </span>
         <span
-          class="text-2xl leading-none sm:text-3xl"
-          :class="bouncing.has(seat.player.id) ? 'bounce' : ''"
-        >
-          {{ seat.player.avatar }}
-        </span>
-        <span
-          class="mt-0.5 max-w-24 truncate rounded-full bg-surface/90 px-1.5 text-xs font-medium shadow-sm"
+          class="mt-1 max-w-24 truncate rounded-full bg-surface/90 px-1.5 text-xs font-medium shadow-sm"
           :class="isMe(seat.player) ? 'font-semibold text-accent-text' : 'text-text'"
         >
           {{ seat.player.name }}
-        </span>
-        <span
-          v-if="outliers.get(seat.player.id)"
-          class="pop-in absolute -top-2 -right-2 text-sm"
-          :title="outliers.get(seat.player.id) === 'high' ? 'Highest' : 'Lowest'"
-        >
-          {{ outliers.get(seat.player.id) === 'high' ? '🔺' : '🔻' }}
         </span>
       </button>
 
       <div
         v-if="throwAt?.id === seat.player.id"
         class="pop-in absolute top-full z-20 mt-1 flex gap-1 rounded-full border border-border bg-surface p-1 shadow-popover"
+        role="group"
+        :aria-label="`Throw something at ${seat.player.name}`"
       >
         <button
-          v-for="emoji in THROWABLES"
-          :key="emoji"
+          v-for="item in THROWABLES"
+          :key="item"
           type="button"
-          class="h-8 w-8 cursor-pointer rounded-full text-lg transition hover:scale-125 hover:bg-surface-hover"
-          :title="emoji === NUDGE ? 'Nudge: pick a card!' : `Throw ${emoji}`"
-          @click="throwAtTarget(emoji)"
+          :data-throw="item"
+          class="icon-button h-9 w-9"
+          :title="THROW_LABELS[item]"
+          :aria-label="THROW_LABELS[item]"
+          @click="throwAtTarget(item)"
         >
-          {{ emoji }}
+          <ArtImage kind="throwables" :name="item" :size="26" decorative />
         </button>
       </div>
     </div>

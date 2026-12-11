@@ -24,47 +24,58 @@ export type Card = (typeof DECK)[number];
 /** The cards that are an estimate, in deck order. `?` and `coffee` are not. */
 export const ESTIMATE_CARDS = DECK.filter((card) => cardPoints(card) !== null);
 
+/**
+ * The seat buddies, thrown items and emotes are ids: the web app draws each one
+ * (`packages/poker-web/src/art`). Ids are lower-case words, never the picture itself.
+ */
 export const AVATARS = [
-  '🐐',
-  '🐇',
-  '🦊',
-  '🐼',
-  '🐙',
-  '🦉',
-  '🐸',
-  '🦄',
-  '🐯',
-  '🐧',
-  '🐨',
-  '🦖',
-  '🐝',
-  '🦦',
-  '🐻',
-  '🐱',
-  '🐶',
-  '🐷',
-  '🐮',
-  '🦁',
-  '🐵',
-  '🐔',
-  '🦆',
-  '🦔',
-  '🦥',
-  '🦩',
-  '🐢',
-  '🐳',
-  '🦀',
-  '🦙',
-  '🦝',
-  '🐌',
+  'goat',
+  'rabbit',
+  'fox',
+  'panda',
+  'octopus',
+  'owl',
+  'frog',
+  'unicorn',
+  'tiger',
+  'penguin',
+  'koala',
+  'dino',
+  'bee',
+  'otter',
+  'bear',
+  'cat',
+  'dog',
+  'pig',
+  'cow',
+  'lion',
+  'monkey',
+  'chicken',
+  'duck',
+  'hedgehog',
+  'sloth',
+  'flamingo',
+  'turtle',
+  'whale',
+  'crab',
+  'llama',
+  'raccoon',
+  'snail',
 ] as const;
 
+export type Avatar = (typeof AVATARS)[number];
+
 /** Thrown at another player. The alarm clock is a nudge: its target is told to pick a card. */
-export const THROWABLES = ['🍅', '🎯', '💖', '🚀', '🧻', '⏰'] as const;
-export const NUDGE = '⏰';
+export const THROWABLES = ['tomato', 'target', 'heart', 'rocket', 'roll', 'alarm'] as const;
+
+export type Throwable = (typeof THROWABLES)[number];
+
+export const NUDGE: Throwable = 'alarm';
 
 /** Floats up from the player's own seat, for everyone to see. */
-export const EMOTES = ['👏', '🔥', '😂', '🤯', '👀', '🙈'] as const;
+export const EMOTES = ['clap', 'fire', 'laugh', 'mindblown', 'eyes', 'hide'] as const;
+
+export type EmoteId = (typeof EMOTES)[number];
 
 export const TIMER_SECONDS = [30, 60] as const;
 
@@ -96,6 +107,7 @@ export interface TaskSummary {
 export interface PlayerView {
   readonly id: string;
   readonly name: string;
+  /** One of `AVATARS`. */
   readonly avatar: string;
   readonly online: boolean;
   readonly spectator: boolean;
@@ -135,12 +147,14 @@ export interface Reaction {
   readonly id: number;
   readonly from: string;
   readonly to: string;
+  /** One of `THROWABLES` (an id, whatever the field is called). */
   readonly emoji: string;
 }
 
 export interface Emote {
   readonly id: number;
   readonly from: string;
+  /** One of `EMOTES` (an id, whatever the field is called). */
   readonly emoji: string;
 }
 

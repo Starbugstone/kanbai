@@ -4,7 +4,9 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { pointsLabel } from '../cards.js';
 import { useRoom } from '../room.js';
 import { toast } from '../toasts.js';
+import ArtImage from './ArtImage.vue';
 import IssuePanel from './IssuePanel.vue';
+import PlayerAvatar from './PlayerAvatar.vue';
 
 type Tab = 'issue' | 'backlog' | 'queue' | 'done' | 'scores';
 
@@ -23,7 +25,7 @@ const tabs = computed(() => {
   const queue = snapshot.value?.queue.length ?? 0;
   const done = snapshot.value?.decisions.length ?? 0;
   return [
-    { key: 'issue', label: '📄 Issue' },
+    { key: 'issue', label: 'Issue' },
     ...(room.isHost.value
       ? [
           { key: 'backlog', label: 'Backlog' },
@@ -31,7 +33,7 @@ const tabs = computed(() => {
         ]
       : []),
     { key: 'done', label: `Done · ${String(done)}` },
-    { key: 'scores', label: '🎯' },
+    { key: 'scores', label: 'Scores' },
   ] as { key: Tab; label: string }[];
 });
 
@@ -116,7 +118,7 @@ async function endSession() {
   <aside class="flex flex-col gap-3 rounded-card border border-border bg-surface p-3 shadow-sm">
     <template v-if="room.isHost.value">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">🎩 Facilitator</h2>
+        <h2 class="text-sm font-semibold">Facilitator</h2>
         <label class="flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary">
           <input
             type="checkbox"
@@ -156,7 +158,7 @@ async function endSession() {
           "
           @click="room.host('POST', 'next')"
         >
-          ⏭ Skip task
+          Skip task
         </button>
         <button
           type="button"
@@ -244,7 +246,7 @@ async function endSession() {
           </li>
         </TransitionGroup>
         <p v-if="backlog !== null && shown.length === 0" class="px-1 py-3 text-xs text-text-muted">
-          Nothing left to estimate here. 🎉
+          Nothing left to estimate here.
         </p>
         <p v-if="backlog === null && !loading" class="px-1 py-3 text-xs text-text-muted">
           KanbAI's backlog could not be read.
@@ -322,7 +324,7 @@ async function endSession() {
 
       <div v-else key="scores">
         <p class="mb-2 text-xs text-text-secondary">
-          🎯 Sharpshooters: a point each time your card was the final decision.
+          Sharpshooters: a point each time your card was the final decision.
         </p>
         <TransitionGroup tag="ol" name="list" class="flex flex-col gap-1">
           <li
@@ -331,10 +333,17 @@ async function endSession() {
             class="flex items-center gap-2 rounded-control px-2 py-1"
             :class="index === 0 && player.hits > 0 ? 'bg-warning-soft' : 'bg-surface-muted'"
           >
-            <span class="w-5 text-center text-xs font-bold text-text-muted">
-              {{ index === 0 && player.hits > 0 ? '👑' : index + 1 }}
+            <span class="flex w-5 justify-center text-xs font-bold text-text-muted">
+              <ArtImage
+                v-if="index === 0 && player.hits > 0"
+                kind="misc"
+                name="crown"
+                :size="18"
+                label="Leader"
+              />
+              <template v-else>{{ index + 1 }}</template>
             </span>
-            <span class="text-lg">{{ player.avatar }}</span>
+            <PlayerAvatar :avatar="player.avatar" :size="26" decorative />
             <span class="min-w-0 flex-1 truncate text-xs font-medium">{{ player.name }}</span>
             <span class="text-xs font-bold">{{ player.hits }}</span>
             <span class="w-10 text-right text-[11px] text-text-muted">
