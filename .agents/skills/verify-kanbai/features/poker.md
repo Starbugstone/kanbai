@@ -81,8 +81,9 @@ http://<wifi-ip>:<poker port>/api/health`), since WSL cannot reach it.
   facilitator session. That session expires after two hours or when the facilitator leaves
   or ends the session. Opening the room via the sidebar again restores the controls.
 - `Remove` changes the shared invitation. Copy a fresh link for anyone who needs to join.
-- The join screen offers eight portraits plus the selected one. Use **Show all portraits**
-  to choose another. At narrow widths the revealed hand collapses and seats use a grid.
+- The join screen shows eight portraits, including the selected one. Use **Show all portraits**
+  to see all 32 before choosing a specific one. At narrow widths the revealed hand collapses
+  and seats use a grid.
 - Players are pages from `newPage(name)`: each has its own storage, so its own player. Two tabs of
   one page would be the same player.
 - `Remove` and `End session` both ask in a native `window.confirm`. Register

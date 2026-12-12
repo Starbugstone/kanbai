@@ -29,6 +29,7 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   const chloe = await newPage('chloe');
   await poker.invite(ada, chloe);
   await chloe.locator('#name').fill('Chloé');
+  await chloe.getByRole('button', { name: 'Show all portraits' }).click();
   await chloe.locator('button[data-avatar="unicorn"]').click();
   await chloe.getByRole('button', { name: 'Sit down' }).click();
   await expect(ada.locator('[data-seat]')).toHaveCount(3);
