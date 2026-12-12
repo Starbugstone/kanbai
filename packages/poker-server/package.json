@@ -1,0 +1,40 @@
+{
+  "name": "@kanbai/poker-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@kanbai/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "@kanbai/source": "./src/protocol.ts",
+      "types": "./dist/protocol.d.ts",
+      "default": "./dist/protocol.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "tsx watch --conditions=@kanbai/source dev/serve.ts",
+    "start": "node dist/main.js",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@hono/zod-validator": "0.9.1",
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@kanbai/core": "workspace:*",
+    "@kanbai/forges": "workspace:*",
+    "@kanbai/server": "workspace:*",
+    "tsx": "4.23.15"
+  }
+}

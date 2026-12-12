@@ -167,7 +167,13 @@ function scanCommandLine(program: Command, argv: readonly string[]): CommandLine
       const services = await (
         runtime.serverServices ?? (() => createServicesFromEnv(runtime.env))
       )();
-      const server = await serve(services, options, runtime.serve ?? {});
+      const pokerUrl = runtime.env['KANBAI_POKER_URL']?.trim();
+      const pokerKey = runtime.env['POKER_HOST_KEY']?.trim();
+      const server = await serve(
+        services,
+        { ...options, ...(pokerUrl ? { pokerUrl } : {}), ...(pokerKey ? { pokerKey } : {}) },
+        runtime.serve ?? {},
+      );
       const output: ServeOutput = { url: server.url, port: server.port, forge: services.mode };
       const fake = services.mode === 'fake' ? ' (fake forge)' : '';
       emit(

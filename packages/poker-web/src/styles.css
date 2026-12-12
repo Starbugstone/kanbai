@@ -1,0 +1,771 @@
+@import 'tailwindcss';
+
+/*
+ * KanbAI's design tokens (`packages/web/src/styles/main.css`, kept in step by hand), plus the
+ * table and card colors of the poker room. As in KanbAI, components use these tokens only.
+ */
+@theme {
+  --color-*: initial;
+
+  --color-page: #f4f3ef;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8f7f4;
+  --color-surface-hover: #efeee9;
+  --color-text: #1f1e1c;
+  --color-text-secondary: #5f5e5a;
+  --color-text-muted: #696861;
+  --color-border: rgba(31, 30, 28, 0.1);
+  --color-border-strong: rgba(31, 30, 28, 0.2);
+
+  --color-accent: #2f6fd6;
+  --color-accent-hover: #255cb5;
+  --color-accent-soft: #e6f0fc;
+  --color-accent-text: #1c4f9e;
+  --color-on-accent: #ffffff;
+
+  --color-success: #3b8a23;
+  --color-success-soft: #e8f4dd;
+  --color-success-text: #2d6a18;
+  --color-danger: #c93a39;
+  --color-danger-soft: #fcebeb;
+  --color-danger-text: #9a2929;
+  --color-danger-border: #f0a9a8;
+  --color-warning: #d69e1d;
+  --color-warning-soft: #fbf0d9;
+  --color-warning-text: #7a4a07;
+
+  --color-tint-blue-bg: #e2eefb;
+  --color-tint-blue-fg: #1d5797;
+  --color-tint-orange-bg: #fbe9df;
+  --color-tint-orange-fg: #9a4520;
+  --color-tint-violet-bg: #ecebfd;
+  --color-tint-violet-fg: #4b42a8;
+  --color-tint-magenta-bg: #fae6ef;
+  --color-tint-magenta-fg: #93345a;
+  --color-tint-aqua-bg: #dff3ee;
+  --color-tint-aqua-fg: #0f6652;
+  --color-tint-yellow-bg: #faefd6;
+  --color-tint-yellow-fg: #7f520e;
+
+  /* Dims the page behind a modal dialog (v1: the dialog's spread shadow). */
+  --color-backdrop: rgba(15, 15, 14, 0.45);
+
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  --color-felt: #08665d;
+  --color-felt-edge: #292541;
+  --color-felt-text: #e9f5ef;
+  --color-felt-muted: #f3fff9;
+  --color-card: #fffcf2;
+  --color-card-text: #241e39;
+  --color-card-pip: #e9435e;
+  --color-card-edge: #d3ccbd;
+  --color-gold: #f2c14e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-page: #191917;
+    --color-surface: #262624;
+    --color-surface-muted: #21211f;
+    --color-surface-hover: #30302d;
+    --color-text: #ecebe6;
+    --color-text-secondary: #b4b2a9;
+    --color-text-muted: #aaa99f;
+    --color-border: rgba(236, 235, 230, 0.12);
+    --color-border-strong: rgba(236, 235, 230, 0.24);
+
+    --color-accent: #366dc2;
+    --color-accent-hover: #2f63b5;
+    --color-accent-soft: #1b3150;
+    --color-accent-text: #a9c8f3;
+
+    --color-success: #6aad45;
+    --color-success-soft: #213516;
+    --color-success-text: #a6d785;
+    --color-danger: #e0605f;
+    --color-danger-soft: #3d1c1c;
+    --color-danger-text: #f2a3a2;
+    --color-danger-border: #7a2c2c;
+    --color-warning: #e2b13f;
+    --color-warning-soft: #3a2c10;
+    --color-warning-text: #eec37a;
+
+    --color-tint-blue-bg: #1c3250;
+    --color-tint-blue-fg: #a5c7ef;
+    --color-tint-orange-bg: #43271a;
+    --color-tint-orange-fg: #f1b393;
+    --color-tint-violet-bg: #2b2852;
+    --color-tint-violet-fg: #c3bef4;
+    --color-tint-magenta-bg: #45202f;
+    --color-tint-magenta-fg: #f0aecb;
+    --color-tint-aqua-bg: #143a31;
+    --color-tint-aqua-fg: #8fdcc6;
+    --color-tint-yellow-bg: #3d2f12;
+    --color-tint-yellow-fg: #efcb85;
+
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+
+    --color-felt: #074e4a;
+    --color-felt-edge: #19172b;
+    --color-card: #f4f1e8;
+    --color-card-edge: #b6ad98;
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  html,
+  body {
+    background-color: var(--color-page);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 14px text as in v1, on the body only: the root stays 16px, so Tailwind's rem sizes are exact. */
+  body {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  @media print {
+    html,
+    body {
+      background-color: var(--color-surface);
+    }
+  }
+}
+
+@layer components {
+  .card-back {
+    background: var(--color-accent) url('./art/card-back.svg') center / 100% 100% no-repeat;
+  }
+
+  .printed-card::before,
+  .printed-card::after {
+    content: '';
+    position: absolute;
+    width: 0.32em;
+    height: 0.42em;
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background: var(--color-card-pip);
+  }
+
+  .printed-card::before {
+    top: 0.22em;
+    left: 0.22em;
+  }
+
+  .printed-card::after {
+    bottom: 0.22em;
+    right: 0.22em;
+  }
+
+  .flip {
+    transform-style: preserve-3d;
+    transition: transform 420ms cubic-bezier(0.3, 1.35, 0.5, 1);
+  }
+
+  /* The card rises off the felt while it turns, and lands with a small squash. */
+  @keyframes flip-lift {
+    0% {
+      transform: translateY(0) scale(1);
+    }
+    40% {
+      transform: translateY(-7px) scale(1.12);
+    }
+    80% {
+      transform: translateY(0) scale(1.04, 0.95);
+    }
+    100% {
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .flip-lift {
+    animation: flip-lift 460ms ease-out both;
+  }
+
+  .hand-card {
+    background-color: var(--color-card);
+    color: var(--color-card-text);
+    border-color: var(--color-card-edge);
+    box-shadow: 0 2px var(--color-card-edge);
+    letter-spacing: -0.035em;
+    transition:
+      translate 160ms ease-out,
+      scale 160ms ease-out,
+      box-shadow 160ms ease-out,
+      border-color 160ms ease-out;
+  }
+
+  .hand-card:enabled:hover {
+    translate: 0 -0.25rem;
+    border-color: var(--color-accent);
+  }
+
+  .hand-card[aria-pressed='true'] {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-on-accent);
+    --color-card-pip: var(--color-gold);
+    box-shadow:
+      0 3px var(--color-accent-hover),
+      0 6px 12px var(--color-accent-soft);
+    translate: 0 -0.5rem;
+  }
+
+  /* A round portrait of a seat buddy: the illustration fills it, the ring sets it off the felt. */
+  .avatar-frame {
+    display: inline-flex;
+    overflow: hidden;
+    border-radius: 9999px;
+    background-color: var(--color-surface-muted);
+    box-shadow:
+      0 0 0 2px var(--color-card),
+      0 2px 6px rgba(0, 0, 0, 0.28);
+    transition: box-shadow 160ms ease-out;
+  }
+
+  .avatar-frame-mine {
+    box-shadow:
+      0 0 0 2px var(--color-card),
+      0 0 0 4.5px var(--color-accent),
+      0 2px 6px rgba(0, 0, 0, 0.28);
+  }
+
+  .avatar-option {
+    display: inline-flex;
+    cursor: pointer;
+    border-radius: 9999px;
+    transition:
+      transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      opacity 160ms ease-out;
+  }
+
+  .avatar-option:enabled:hover {
+    transform: scale(1.12);
+  }
+
+  .avatar-option:enabled:active {
+    transform: scale(0.94);
+  }
+
+  .avatar-option[aria-pressed='true'] {
+    transform: scale(1.08);
+  }
+
+  .avatar-option:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  /* A round button around one illustration or icon: emotes, things to throw, the sound switch. */
+  .icon-button {
+    display: inline-flex;
+    flex-shrink: 0;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    transition:
+      transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      background-color 160ms ease-out;
+  }
+
+  .icon-button:hover {
+    background-color: var(--color-surface-hover);
+    transform: translateY(-1px) scale(1.14);
+  }
+
+  .icon-button:active {
+    transform: scale(0.9);
+  }
+
+  .flip.flipped {
+    transform: rotateY(180deg);
+  }
+
+  .flip > * {
+    backface-visibility: hidden;
+  }
+
+  .flip > .face {
+    transform: rotateY(180deg);
+  }
+
+  @keyframes pop-in {
+    0% {
+      transform: scale(0.4) translateY(8px);
+      opacity: 0;
+    }
+    70% {
+      transform: scale(1.12);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  .pop-in {
+    animation: pop-in 220ms ease-out;
+  }
+
+  @keyframes count {
+    0% {
+      transform: scale(1.8);
+      opacity: 0;
+    }
+    30% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(0.9);
+      opacity: 0;
+    }
+  }
+
+  .count {
+    animation: count 220ms ease-out forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .flip,
+    .flip-lift,
+    .hand-card,
+    .avatar-option,
+    .icon-button,
+    .pop-in,
+    .count {
+      transition: none;
+      animation: none;
+    }
+
+    .avatar-option:enabled:hover,
+    .avatar-option[aria-pressed='true'],
+    .icon-button:hover {
+      transform: none;
+    }
+  }
+}
+
+@layer components {
+  @keyframes deal {
+    0% {
+      transform: translateY(-40px) rotate(-20deg);
+      opacity: 0;
+    }
+    100% {
+      transform: translateY(0) rotate(0);
+      opacity: 1;
+    }
+  }
+
+  .deal {
+    animation: deal 380ms cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+  }
+
+  @keyframes bounce {
+    0%,
+    100% {
+      transform: translateY(0) scale(1);
+    }
+    35% {
+      transform: translateY(-10px) scale(1.15);
+    }
+    65% {
+      transform: translateY(0) scale(0.95);
+    }
+  }
+
+  .bounce {
+    animation: bounce 420ms ease-out;
+  }
+
+  @keyframes stamp {
+    0% {
+      transform: scale(3) rotate(-25deg);
+      opacity: 0;
+    }
+    45% {
+      transform: scale(0.92) rotate(-8deg);
+      opacity: 1;
+    }
+    60% {
+      transform: scale(1.05) rotate(-8deg);
+    }
+    85% {
+      transform: scale(1) rotate(-8deg);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1) rotate(-8deg);
+      opacity: 0;
+    }
+  }
+
+  .stamp {
+    animation: stamp 1.6s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+  }
+
+  @keyframes thinking {
+    0%,
+    80%,
+    100% {
+      opacity: 0.25;
+      transform: translateY(0);
+    }
+    40% {
+      opacity: 1;
+      transform: translateY(-3px);
+    }
+  }
+
+  .thinking > span {
+    animation: thinking 1.2s ease-in-out 2;
+  }
+
+  .thinking > span:nth-child(2) {
+    animation-delay: 150ms;
+  }
+
+  .thinking > span:nth-child(3) {
+    animation-delay: 300ms;
+  }
+
+  /* The mood of a revealed round arrives with a swing, then holds still. */
+  @keyframes mood-badge {
+    0% {
+      transform: scale(0.3) rotate(-25deg);
+      opacity: 0;
+    }
+    55% {
+      transform: scale(1.18) rotate(8deg);
+      opacity: 1;
+    }
+    78% {
+      transform: scale(0.96) rotate(-3deg);
+    }
+    100% {
+      transform: scale(1) rotate(0);
+    }
+  }
+
+  .mood-badge {
+    animation: mood-badge 520ms ease-out both;
+  }
+
+  /* The leader's crown drops onto the portrait and settles, tilted. */
+  @keyframes crown {
+    0% {
+      transform: translateY(-14px) rotate(-30deg) scale(0.6);
+      opacity: 0;
+    }
+    60% {
+      transform: translateY(2px) rotate(6deg) scale(1.1, 0.9);
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(0) rotate(-8deg) scale(1);
+    }
+  }
+
+  .crown {
+    animation: crown 420ms ease-out both;
+  }
+
+  .felt {
+    background:
+      url('./art/felt.svg') center / 44px,
+      radial-gradient(ellipse at 50% 38%, transparent 28%, rgb(0 26 36 / 40%)),
+      var(--color-felt);
+    border: 12px solid var(--color-felt-edge);
+    box-shadow:
+      inset 0 0 0 2px var(--color-gold),
+      inset 0 0 26px rgb(3 23 38 / 40%),
+      0 5px 0 var(--color-card-text),
+      0 13px 22px rgb(21 15 34 / 20%);
+  }
+
+  .felt::before {
+    content: '';
+    position: absolute;
+    inset: 5%;
+    border: 1px solid var(--color-felt-text);
+    border-radius: inherit;
+    opacity: 0.22;
+    pointer-events: none;
+  }
+
+  .compact-table::before {
+    inset: 6px;
+    border-radius: 0.9rem;
+  }
+
+  .compact-table .empty-card {
+    border-color: color-mix(in srgb, var(--color-felt-muted) 50%, transparent);
+  }
+
+  /* Three rings leave the button, then it rests: it asks for a click without nagging. */
+  @keyframes pulse-ring {
+    0% {
+      transform: scale(1);
+      opacity: 0.75;
+    }
+    100% {
+      transform: scale(1.3, 1.55);
+      opacity: 0;
+    }
+  }
+
+  .pulse-ring {
+    position: relative;
+  }
+
+  .pulse-ring::after {
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--color-gold);
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+    content: '';
+    animation: pulse-ring 900ms ease-out 3;
+  }
+
+  .fade-enter-active,
+  .fade-leave-active {
+    transition:
+      opacity 180ms ease,
+      transform 180ms ease;
+  }
+
+  .fade-enter-from,
+  .fade-leave-to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  .list-enter-active,
+  .list-leave-active {
+    transition:
+      opacity 220ms ease,
+      transform 220ms ease;
+  }
+
+  .list-enter-from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+
+  .list-leave-to {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+
+  .list-move {
+    transition: transform 220ms ease;
+  }
+
+  .toast-enter-active {
+    transition:
+      opacity 200ms ease,
+      transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .toast-leave-active {
+    transition:
+      opacity 200ms ease,
+      transform 200ms ease;
+  }
+
+  .toast-enter-from,
+  .toast-leave-to {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.9);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .deal,
+    .bounce,
+    .stamp,
+    .thinking > span,
+    .mood-badge,
+    .crown,
+    .pulse-ring::after {
+      animation: none;
+    }
+    .fade-enter-active,
+    .fade-leave-active,
+    .list-enter-active,
+    .list-leave-active,
+    .toast-enter-active,
+    .toast-leave-active,
+    .list-move {
+      transition: opacity 120ms ease;
+    }
+    .fade-enter-from,
+    .fade-leave-to,
+    .list-enter-from,
+    .list-leave-to,
+    .toast-enter-from,
+    .toast-leave-to {
+      transform: none;
+    }
+  }
+}
+/*
+ * Rendered Markdown (the issue panel), copied from KanbAI's web styles, close to how the forges
+ * show it. Tailwind's preflight resets these elements, so they are styled back here.
+ */
+@layer components {
+  .markdown {
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .markdown > :first-child {
+    margin-top: 0;
+  }
+
+  .markdown > :last-child {
+    margin-bottom: 0;
+  }
+
+  .markdown :where(p, ul, ol, pre, table, blockquote, details, hr) {
+    margin: 0 0 0.75em;
+  }
+
+  .markdown :where(h1, h2, h3, h4, h5, h6) {
+    margin: 1.25em 0 0.5em;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .markdown h1 {
+    font-size: 1.4em;
+  }
+
+  .markdown h2 {
+    font-size: 1.25em;
+  }
+
+  .markdown h3 {
+    font-size: 1.1em;
+  }
+
+  .markdown :where(h4, h5, h6) {
+    font-size: 1em;
+  }
+
+  .markdown a {
+    color: var(--color-accent-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .markdown ul {
+    list-style: disc;
+    padding-left: 1.5em;
+  }
+
+  .markdown ol {
+    list-style: decimal;
+    padding-left: 1.5em;
+  }
+
+  .markdown :where(li > ul, li > ol) {
+    margin-bottom: 0;
+  }
+
+  .markdown .task-list-container {
+    padding-left: 0.25em;
+  }
+
+  .markdown .task-list-item {
+    list-style: none;
+  }
+
+  .markdown .task-list-item-checkbox {
+    margin: 0 0.5em 0 0;
+    vertical-align: -2px;
+    accent-color: var(--color-accent);
+  }
+
+  .markdown :where(code, kbd) {
+    border-radius: 4px;
+    background-color: var(--color-surface-muted);
+    padding: 0.1em 0.35em;
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+  }
+
+  .markdown pre {
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background-color: var(--color-surface-muted);
+    padding: 0.75em 1em;
+    line-height: 1.45;
+  }
+
+  .markdown pre code {
+    background-color: transparent;
+    padding: 0;
+    font-size: 0.88em;
+  }
+
+  .markdown blockquote {
+    border-left: 3px solid var(--color-border-strong);
+    padding-left: 0.85em;
+    color: var(--color-text-secondary);
+  }
+
+  .markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+  }
+
+  .markdown :where(th, td) {
+    border: 1px solid var(--color-border-strong);
+    padding: 0.35em 0.75em;
+    text-align: left;
+  }
+
+  .markdown th {
+    background-color: var(--color-surface-muted);
+    font-weight: 600;
+  }
+
+  .markdown img {
+    max-width: 100%;
+  }
+
+  .markdown hr {
+    border: 0;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .markdown summary {
+    cursor: pointer;
+  }
+}

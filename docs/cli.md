@@ -59,6 +59,8 @@ would create a second issue; the message says what is left to do on that task.
 | `KANBAI_TOKEN_<HOST>` | Token for a host, instead of `gh` / `glab`.                                                                            |
 | `KANBAI_FORGE`        | `real` (default) or `fake`.                                                                                            |
 | `KANBAI_FAKE_SEED`    | With `KANBAI_FORGE=fake`: JSON seed of the in-memory fake forge (`FakeForgeSeed`). Writes last as long as the command. |
+| `KANBAI_POKER_URL`    | `kanbai serve` only: HTTP(S) origin of the scrum poker room for the sidebar launch.                                    |
+| `POKER_HOST_KEY`      | `kanbai serve` only. Shared secret for signing one-time poker launches. Set the same random value on the poker server. |
 
 ## Commands
 

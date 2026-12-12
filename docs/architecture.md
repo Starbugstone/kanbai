@@ -42,15 +42,17 @@ All UI text, generated forge content, code and docs are in **English**.
 
 ## Packages
 
-| Path              | Name             | Content                                                                                                                                                                    |
-| ----------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | `@kanbai/core`   | Domain types, label conventions, `.kanbai.yaml`, issue template, comment formats, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.            |
-| `packages/forges` | `@kanbai/forges` | GitHub and GitLab implementations of `ForgeClient`, token discovery through `gh` / `glab`, `createServices` (composition root of the CLI and the server), `describeError`. |
-| `packages/server` | `@kanbai/server` | Hono app exposing the services as a JSON API, serving the built web app. Exports its `AppType` for `hc`.                                                                   |
-| `packages/web`    | `@kanbai/web`    | Vue app.                                                                                                                                                                   |
-| `packages/cli`    | `kanbai`         | The only published package. Bin `kanbai`: task, repo and sprint commands, which need no server, and `kanbai serve` (starts the server with the bundled web app).           |
+| Path                    | Name                   | Content                                                                                                                                                                    |
+| ----------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`         | `@kanbai/core`         | Domain types, label conventions, `.kanbai.yaml`, issue template, comment formats, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.            |
+| `packages/forges`       | `@kanbai/forges`       | GitHub and GitLab implementations of `ForgeClient`, token discovery through `gh` / `glab`, `createServices` (composition root of the CLI and the server), `describeError`. |
+| `packages/server`       | `@kanbai/server`       | Hono app exposing the services as a JSON API, serving the built web app. Exports its `AppType` for `hc`.                                                                   |
+| `packages/web`          | `@kanbai/web`          | Vue app.                                                                                                                                                                   |
+| `packages/cli`          | `kanbai`               | The only published package. Bin `kanbai`: task, repo and sprint commands, which need no server, and `kanbai serve` (starts the server with the bundled web app).           |
+| `packages/poker-server` | `@kanbai/poker-server` | Scrum poker room for the LAN (Hono, in memory, live updates by SSE). Reads the backlog and writes estimates through KanbAI's HTTP API; holds no forge token. Private.      |
+| `packages/poker-web`    | `@kanbai/poker-web`    | Vue app of the poker room, served by `poker-server`. Private.                                                                                                              |
 
-Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code.
+Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code. `poker-server` reaches KanbAI over HTTP only (its dev and test dependencies on `core`, `forges` and `server` start a KanbAI on the fake forge); `poker-web` imports only `@kanbai/poker-server/protocol`, which has no Node import.
 
 ## Reusing the legacy app
 
@@ -140,6 +142,29 @@ Implemented in `packages/server/src/`:
 - The app uses Hono's `PatternRouter`. The default router cannot hold `:path{.+}` followed by more segments next to `/sprints/active/…` and `/sprints/:number/…`: its regular expression refuses the set, and its trie fallback then misses the task routes. Every route test runs against the whole app, so a router change that breaks one shows.
 - `staticDir` is served for every other path. A GET that matches no file gets `index.html` (client-side routes) when it is a page navigation (`Accept: text/html`) or its last segment has no file extension, never under `/assets/`; any other miss answers 404, so a stale asset hash fails as a 404, not as HTML with a MIME error.
 - The web app imports `AppType` with `import type` only (`packages/web/src/api.ts`, `hc<AppType>`). ESLint refuses value imports from `@kanbai/server`, any import of `@kanbai/core`, `@kanbai/forges` or `node:*`, and Node globals in `packages/web/src`. The web tsconfig loads Node types only because the server sources it type-checks use them.
+
+### Scrum poker
+
+Run `./docker-up.sh` to generate a fresh secret shared by the two processes. Use **Scrum poker**
+in the local sidebar and **Copy team link** to invite participants. For a manual start, give both
+servers the same random `POKER_HOST_KEY` (32 random bytes, base64url), set `KANBAI_POKER_URL`
+on KanbAI to the facilitator's poker origin and `POKER_PUBLIC_URL` on poker to the team's origin.
+During development, build `@kanbai/web` and run the poker server and poker web dev commands.
+The poker dev API prints its own fake KanbAI URL. Open the sidebar there and set
+`KANBAI_POKER_URL` if Vite uses a port other than 5173.
+
+KanbAI signs single-use launch tickets valid for 60 seconds. A new launch replaces the previous
+facilitator session. The poker app clears URL fragments and uses HttpOnly SameSite=Strict cookies
+for seats and a two-hour facilitator session scoped to `/api/host`. Leaving signs the facilitator
+out. Relaunch from KanbAI to resume. The lobby sees only the session name, open flag and seat
+count. Anyone with the current invitation can join and see issues and results. The pending queue
+is private to the facilitator. Replacing the link or removing a player invalidates outstanding
+invitations and preserves other seats. Ending the session clears all seats and both grants.
+
+The default Docker mapping exposes poker over HTTP on the LAN. Use it only on a trusted network.
+For private work use an HTTPS reverse proxy, set `POKER_PUBLIC_URL` to its HTTPS origin and
+`POKER_LAN_BIND=127.0.0.1` for a proxy on the same host. Preserve the Host header, disable SSE
+buffering and keep KanbAI itself on loopback. HTTPS team cookies carry the Secure flag.
 
 ## Packaging
 

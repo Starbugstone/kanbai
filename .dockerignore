@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/*.tgz
+**/*.log
+**/.env
+**/.env.*
+.git
+.claude
+.agents
+.idea
+.vscode
+e2e/test-results
+e2e/playwright-report
+e2e/blob-report
+e2e/playwright/.cache

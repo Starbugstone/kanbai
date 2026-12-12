@@ -128,8 +128,16 @@ Later examples show `{ "task": { … }, "warnings": [] }` for that body.
 ### `GET /api/health`
 
 ```json
-{ "ok": true, "name": "KanbAI", "mode": "real" }
+{ "ok": true, "name": "KanbAI", "mode": "real", "pokerUrl": null }
 ```
+
+`pokerUrl` is the HTTP(S) origin of `KANBAI_POKER_URL`, or `null` when absent or invalid.
+
+### `POST /api/poker/launch`
+
+The local sidebar submits a form with no fields. The server answers 303 to the room, or 404
+if unconfigured. With a shared `POKER_HOST_KEY`, the redirect fragment carries a single-use
+facilitator ticket valid for 60 seconds. Keep redirect locations out of diagnostics.
 
 ### `GET /api/me`
 
@@ -390,6 +398,7 @@ becomes a `repo-not-found` or `unreachable` warning, never an error. Refusal: 40
 ### `GET /api/tasks/:host/:path/:number`
 
 `GET /api/tasks/github.com/acme/api/12` → `{ "task": { … }, "warnings": [] }`, open or closed.
+Add `?includeTypes=true` to include `types`, the type keys from this repository's rules.
 
 Refusals: 404 `task-not-found`, 409 `not-followed`, 422 `repo-not-found`, `missing-rules`,
 `invalid-rules`.

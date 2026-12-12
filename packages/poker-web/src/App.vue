@@ -1,0 +1,167 @@
+<script setup lang="ts">
+import { AVATARS, type Card } from '@kanbai/poker-server/protocol';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import ArtImage from './components/ArtImage.vue';
+import CardHand from './components/CardHand.vue';
+import JoinScreen from './components/JoinScreen.vue';
+import PlayerAvatar from './components/PlayerAvatar.vue';
+import PokerIcon from './components/PokerIcon.vue';
+import PokerTable from './components/PokerTable.vue';
+import SidePanel from './components/SidePanel.vue';
+import { flyCard } from './effects.js';
+import { useRoom } from './room.js';
+import { muted, sounds } from './sounds.js';
+import { toasts } from './toasts.js';
+
+const room = useRoom();
+const snapshot = computed(() => room.snapshot.value);
+const me = computed(() => room.me.value);
+const joined = computed(() => me.value !== null);
+const profileOpen = ref(false);
+
+onMounted(() => void room.start());
+onBeforeUnmount(() => room.stop());
+
+function cycleAvatar() {
+  const current = AVATARS.findIndex((avatar) => avatar === me.value?.avatar);
+  void room.updateProfile({ avatar: AVATARS[(current + 1) % AVATARS.length] ?? AVATARS[0] });
+}
+
+function play(card: Card | null) {
+  if (card !== null) {
+    flyCard(
+      document.querySelector(`[data-card="${card}"]`),
+      document.querySelector(`[data-seat="${room.playerId.value ?? ''}"]`),
+    );
+    sounds.card();
+  }
+  void room.vote(card);
+}
+
+function rename(event: Event) {
+  const name = (event.target as HTMLInputElement).value.trim();
+  if (name !== '' && name !== me.value?.name) void room.updateProfile({ name });
+  profileOpen.value = false;
+}
+</script>
+
+<template>
+  <JoinScreen v-if="!joined" />
+
+  <div v-else class="flex min-h-screen flex-col">
+    <header class="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
+      <p class="flex items-center gap-1.5 text-base font-semibold">
+        <ArtImage kind="misc" name="chip" :size="30" decorative />
+        KanbAI Poker
+      </p>
+      <p
+        v-if="snapshot?.name"
+        class="hidden truncate text-sm text-text-secondary sm:block"
+        :title="snapshot.name"
+      >
+        {{ snapshot.name }}
+      </p>
+      <span
+        v-if="room.connection.value !== 'live'"
+        class="rounded-full bg-warning-soft px-2 py-0.5 text-xs text-warning-text"
+      >
+        {{ room.connection.value === 'lost' ? 'Reconnecting…' : 'Connecting…' }}
+      </span>
+      <div class="ml-auto flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="icon-button h-7 w-7 text-text-secondary"
+          :title="muted ? 'Sounds off' : 'Sounds on'"
+          :aria-label="muted ? 'Sounds off' : 'Sounds on'"
+          :aria-pressed="!muted"
+          @click="muted = !muted"
+        >
+          <PokerIcon :name="muted ? 'muted' : 'sound'" :size="19" />
+        </button>
+        <label
+          v-if="me"
+          class="flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary"
+          title="Watch without voting"
+        >
+          <input
+            type="checkbox"
+            class="accent-accent"
+            :checked="me.spectator"
+            @change="room.updateProfile({ spectator: ($event.target as HTMLInputElement).checked })"
+          />
+          Just watching
+        </label>
+        <button
+          v-if="me"
+          type="button"
+          class="cursor-pointer rounded-full transition-transform duration-150 hover:scale-110 active:scale-95"
+          title="Change your seat buddy"
+          aria-label="Change your seat buddy"
+          @click="cycleAvatar"
+        >
+          <PlayerAvatar :key="me.avatar" class="pop-in" :avatar="me.avatar" :size="28" />
+        </button>
+        <input
+          v-if="me && profileOpen"
+          :value="me.name"
+          maxlength="24"
+          class="w-28 rounded-control border border-border-strong bg-surface px-2 py-0.5 text-sm outline-none focus:border-accent"
+          @keydown.enter="rename"
+          @blur="rename"
+        />
+        <button
+          v-else-if="me"
+          type="button"
+          class="max-w-28 truncate cursor-pointer text-sm font-medium hover:underline"
+          title="Rename yourself"
+          @click="profileOpen = true"
+        >
+          {{ me.name }}
+        </button>
+        <button
+          type="button"
+          class="cursor-pointer rounded-control px-2 py-0.5 text-xs text-text-secondary hover:bg-surface-hover"
+          @click="room.leave()"
+        >
+          Leave
+        </button>
+      </div>
+    </header>
+
+    <main
+      class="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-start gap-4 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_380px]"
+    >
+      <PokerTable />
+      <SidePanel class="lg:sticky lg:top-4" />
+    </main>
+
+    <CardHand
+      v-if="me && !me.spectator"
+      :key="snapshot?.round ?? 0"
+      class="sticky bottom-0"
+      :selected="room.myCard.value"
+      :locked="snapshot?.phase === 'revealed'"
+      @play="play"
+      @emote="room.emote"
+    />
+  </div>
+
+  <TransitionGroup
+    tag="div"
+    name="toast"
+    class="pointer-events-none fixed top-3 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2"
+  >
+    <p
+      v-for="item in toasts"
+      :key="item.id"
+      class="rounded-full px-4 py-1.5 text-sm font-medium shadow-popover"
+      :class="{
+        'bg-surface text-text': item.kind === 'info',
+        'bg-success-soft text-success-text': item.kind === 'success',
+        'bg-danger-soft text-danger-text': item.kind === 'error',
+      }"
+    >
+      {{ item.message }}
+    </p>
+  </TransitionGroup>
+</template>

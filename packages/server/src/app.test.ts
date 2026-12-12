@@ -64,7 +64,28 @@ describe('GET /api/health', () => {
     const { app } = appWith(await fakeServices());
     const response = await app.request(`${BASE}/api/health`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, name: 'KanbAI', mode: 'fake' });
+    expect(await response.json()).toEqual({
+      ok: true,
+      name: 'KanbAI',
+      mode: 'fake',
+      pokerUrl: null,
+    });
+  });
+
+  it('keeps the facilitator secret out of health and issues distinct tickets only on local POST', async () => {
+    const { app } = appWith(await fakeServices(), {
+      pokerUrl: 'http://localhost:4343/#host=key',
+      pokerKey: 'test',
+    });
+    const response = await app.request(`${BASE}/api/health`);
+    expect(await response.json()).toMatchObject({ pokerUrl: 'http://localhost:4343' });
+    const launch = post('/api/poker/launch');
+    const first = await app.request(launch.url, launch.init);
+    const second = await app.request(launch.url, launch.init);
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toMatch(/^http:\/\/localhost:4343\/#launch=/);
+    expect(first.headers.get('location')).not.toBe(second.headers.get('location'));
+    expect((await app.request(launch.url, { method: 'POST' })).status).toBe(403);
   });
 
   it('answers on localhost too', async () => {
