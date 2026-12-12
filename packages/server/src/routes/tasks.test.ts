@@ -88,10 +88,9 @@ describe('GET /api/tasks/:host/:path/:number', () => {
     const read = await task.$get({ param, query: { includeTypes: 'true' } });
     expect(read.status).toBe(200);
     if (read.status === 200) {
-      expect(await read.json()).toMatchObject({
-        task: { title: 'Add the export' },
-        types: expect.arrayContaining(['feature-development']),
-      });
+      const body = await read.json();
+      expect(body.task.title).toBe('Add the export');
+      expect('types' in body && body.types).toContain('feature-development');
     }
     const started = await task.start.$post({ param, json: { takeOver: true } });
     expect(started.status).toBe(200);
