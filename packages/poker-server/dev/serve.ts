@@ -3,9 +3,10 @@
  * server of `@kanbai/poker-web`, which proxies `/api` here (`POKER_DEV_PORT`, 4343 when unset).
  *
  * Without `KANBAI_URL`, it starts its own KanbAI API in-process on the fake forge with the basic
- * seed, on a free port, so estimates land in memory and nothing reaches the network. The
- * facilitator key is `dev`.
+ * seed, on a free port, so estimates land in memory and nothing reaches the network. Set the
+ * same POKER_HOST_KEY on both servers when pointing at a separate KanbAI.
  */
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createFakeForge, loadFakeForgeSeed, type UserConfig } from '@kanbai/core';
 import { createServices } from '@kanbai/forges';
@@ -16,8 +17,11 @@ const BASIC_SEED = fileURLToPath(
   new URL('../../core/test/fixtures/basic-seed.json', import.meta.url),
 );
 
-const kanbaiUrl = process.env.KANBAI_URL?.trim() || (await startFakeKanbai());
-const hostKey = process.env.POKER_HOST_KEY?.trim() || 'dev';
+const remote = process.env.KANBAI_URL?.trim();
+if (remote && !process.env.POKER_HOST_KEY?.trim())
+  throw new Error('Configure POKER_HOST_KEY on both servers.');
+const hostKey = process.env.POKER_HOST_KEY?.trim() || randomBytes(32).toString('base64url');
+const kanbaiUrl = remote || (await startFakeKanbai());
 const server = await startPokerServer({
   room: new Room(),
   kanbai: createKanbaiClient({ baseUrl: kanbaiUrl }),
@@ -26,7 +30,9 @@ const server = await startPokerServer({
   bind: process.env.POKER_BIND?.trim() || '127.0.0.1',
 });
 console.log(`Poker dev API on http://127.0.0.1:${String(server.port)} (KanbAI: ${kanbaiUrl})`);
-console.log(`Facilitator: open the Vite URL with #host=${hostKey}`);
+console.log(
+  'Launch from KanbAI with KANBAI_POKER_URL pointing at Vite and its configured host key.',
+);
 
 async function startFakeKanbai(): Promise<string> {
   const seed = await loadFakeForgeSeed(BASIC_SEED);
@@ -46,5 +52,13 @@ async function startFakeKanbai(): Promise<string> {
       },
     },
   });
-  return (await startServer({ services, port: 0 })).url;
+  return (
+    await startServer({
+      services,
+      port: 0,
+      staticDir: fileURLToPath(new URL('../../web/dist', import.meta.url)),
+      pokerKey: hostKey,
+      pokerUrl: process.env.KANBAI_POKER_URL?.trim() || 'http://localhost:5173',
+    })
+  ).url;
 }

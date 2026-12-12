@@ -257,4 +257,48 @@ describe('Room', () => {
     room.join(`  ${'x'.repeat(40)}  `);
     expect(last().players[0]?.name).toHaveLength(24);
   });
+
+  it('honors disconnect grace when a vote arrives during it', () => {
+    const { room, join, last, tick } = setup();
+    const ada = join('Ada'),
+      bob = join('Bob');
+    const drop = room.connect(room.join('Cy').token);
+    room.vote(ada, '5');
+    drop();
+    room.vote(bob, '8');
+    tick(4999);
+    expect(last().phase).toBe('voting');
+    tick(1);
+    expect(last().phase).toBe('revealed');
+  });
+  it('keeps new votes when an older write completes during a revote', () => {
+    const { room, join, last } = setup();
+    const ada = join('Ada');
+    room.startTask(task(1));
+    const round = last().round;
+    room.revote();
+    room.vote(ada, '3');
+    room.reveal();
+    room.recordDecision(task(1), 3, round);
+    expect(last()).toMatchObject({
+      task: task(1),
+      decisionCount: 1,
+      players: [{ hits: 0, card: '3' }],
+    });
+  });
+  it('counts all decisions beyond the history window', () => {
+    const { room, join, last } = setup();
+    const ada = join('Ada');
+    for (let i = 1; i <= 51; i++) {
+      room.startTask(task(i));
+      room.vote(ada, '3');
+      room.reveal();
+      room.recordDecision(task(i), 3);
+    }
+    expect(last().decisions).toHaveLength(50);
+    expect(last().decisionCount).toBe(51);
+    expect(last().players[0]?.hits).toBe(51);
+    room.close();
+    expect(last().decisionCount).toBe(0);
+  });
 });

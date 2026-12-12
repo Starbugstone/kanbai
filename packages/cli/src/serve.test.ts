@@ -109,7 +109,7 @@ describe('kanbai serve', () => {
       },
     );
     const health = await fetch(`${String(result.server?.url)}/api/health`);
-    expect(await health.json()).toMatchObject({ pokerUrl: 'http://localhost:4343/#host=key' });
+    expect(await health.json()).toMatchObject({ pokerUrl: 'http://localhost:4343' });
   });
 
   it('prints the URL, port and forge mode as JSON with --json', async () => {

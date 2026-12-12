@@ -1,3 +1,4 @@
+import { createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -32,6 +33,7 @@ export interface CreateAppOptions {
   readonly log?: (message: string) => void;
   /** Link to the scrum poker room, shown in the navigation. Left out: no link. */
   readonly pokerUrl?: string;
+  readonly pokerKey?: string;
 }
 
 /** The current user on one followed host, or why it could not be read. */
@@ -58,13 +60,28 @@ export function createApp(options: CreateAppOptions) {
   const port = options.port ?? DEFAULT_PORT;
   const log = options.log ?? ((message: string) => console.error(message));
 
+  const poker =
+    options.pokerUrl && URL.canParse(options.pokerUrl) ? new URL(options.pokerUrl) : null;
+  const pokerUrl =
+    poker && ['http:', 'https:'].includes(poker.protocol) && !poker.username && !poker.password
+      ? poker.origin
+      : null;
   const api = new Hono()
+    .post('/poker/launch', (c) => {
+      if (!pokerUrl || !poker) return c.notFound();
+      c.header('Cache-Control', 'no-store');
+      const key = options.pokerKey;
+      if (!key) return c.redirect(pokerUrl, 303);
+      const data = String(Date.now()) + '.' + randomUUID();
+      const signature = createHmac('sha256', key).update(data).digest('base64url');
+      return c.redirect(pokerUrl + '/#launch=' + data + '.' + signature, 303);
+    })
     .get('/health', (c) =>
       c.json({
         ok: true as const,
         name: PRODUCT_NAME,
         mode: services.mode,
-        pokerUrl: options.pokerUrl ?? null,
+        pokerUrl,
       }),
     )
     .get('/me', async (c) => {

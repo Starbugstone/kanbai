@@ -10,21 +10,14 @@ export class ApiError extends Error {
   }
 }
 
-export interface Credentials {
-  readonly player?: string | null;
-  readonly host?: string | null;
-}
-
 export async function api<T = void>(
   method: 'GET' | 'POST',
   path: string,
-  options: { body?: unknown; credentials?: Credentials } = {},
+  options: { body?: unknown } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers['content-type'] = 'application/json';
-  if (options.credentials?.player) headers['x-poker-player'] = options.credentials.player;
-  if (options.credentials?.host) headers['x-poker-host'] = options.credentials.host;
-
+  if (method === 'POST') headers['x-poker-request'] = '1';
   let response: Response;
   try {
     response = await fetch(path, {

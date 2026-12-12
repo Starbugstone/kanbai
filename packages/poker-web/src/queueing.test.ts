@@ -25,3 +25,11 @@ describe('tasksToQueue', () => {
     expect(queued.trimmed).toBe(true);
   });
 });
+
+it('keeps hidden selections and never falls back to unrelated visible tasks', () => {
+  const all = tasks(4);
+  const selected = new Set(['acme/web#1']);
+  expect(tasksToQueue(all.slice(1), selected, all).tasks).toEqual(all.slice(0, 1));
+  expect(tasksToQueue(all.slice(1), selected).tasks).toEqual([]);
+  expect(tasksToQueue(all, new Set(), all, 1).tasks).toEqual(all.slice(0, 1));
+});

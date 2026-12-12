@@ -69,7 +69,30 @@ const seatSize = ref(wide.matches ? 48 : 36);
 const resize = () => (seatSize.value = wide.matches ? 48 : 36);
 wide.addEventListener('change', resize);
 
-const clock = setInterval(() => (now.value = Date.now()), 250);
+const table = ref<HTMLElement | null>(null);
+const width = ref(window.innerWidth);
+const compact = computed(() => width.value < 800 || players.value.length > 8);
+const menuStyle = ref<Record<string, string>>({});
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+  if (table.value && typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(([entry]) => {
+      if (entry) width.value = entry.target.getBoundingClientRect().width;
+    });
+    observer.observe(table.value);
+  }
+});
+onBeforeUnmount(() => observer?.disconnect());
+watch(
+  () => snapshot.value?.timerEndsAt,
+  (end, _, cleanup) => {
+    if (!end) return;
+    now.value = Date.now();
+    const clock = setInterval(() => (now.value = Date.now()), 250);
+    cleanup(() => clearInterval(clock));
+  },
+  { immediate: true },
+);
 
 const timerLeft = computed(() => {
   const endsAt = snapshot.value?.timerEndsAt;
@@ -92,39 +115,37 @@ const leaders = computed(() => {
   return new Set(best === 0 ? [] : players.value.filter((p) => p.hits === best).map((p) => p.id));
 });
 
-watch(
-  () => [snapshot.value?.phase, snapshot.value?.round] as const,
-  ([phase, round], previous) => {
-    timers.forEach(clearTimeout);
-    timers = [];
-    if (phase !== 'revealed') {
-      flipped.value = false;
-      countdown.value = null;
-      return;
-    }
-    if (previous?.[0] !== 'voting' || previous[1] !== round) {
-      flipped.value = true;
-      return;
-    }
-    [3, 2, 1].forEach((step, index) =>
-      timers.push(
-        setTimeout(() => {
-          countdown.value = step;
-          sounds.tick();
-        }, index * COUNTDOWN_STEP_MS),
-      ),
-    );
+watch([() => snapshot.value?.phase, () => snapshot.value?.round], ([phase, round], previous) => {
+  timers.forEach(clearTimeout);
+  timers = [];
+  if (phase !== 'revealed') {
+    flipped.value = false;
+    countdown.value = null;
+    return;
+  }
+  if (previous?.[0] !== 'voting' || previous[1] !== round) {
+    countdown.value = null;
+    flipped.value = true;
+    return;
+  }
+  [3, 2, 1].forEach((step, index) =>
     timers.push(
       setTimeout(() => {
-        countdown.value = null;
-        flipped.value = true;
-        sounds.flip();
-        const settled = players.value.length * FLIP_STAGGER_MS + 350;
-        timers.push(setTimeout(celebrate, settled));
-      }, 3 * COUNTDOWN_STEP_MS),
-    );
-  },
-);
+        countdown.value = step;
+        sounds.tick();
+      }, index * COUNTDOWN_STEP_MS),
+    ),
+  );
+  timers.push(
+    setTimeout(() => {
+      countdown.value = null;
+      flipped.value = true;
+      sounds.flip();
+      const settled = Math.min(players.value.length, 9) * FLIP_STAGGER_MS + 350;
+      timers.push(setTimeout(celebrate, settled));
+    }, 3 * COUNTDOWN_STEP_MS),
+  );
+});
 
 function celebrate() {
   if (stats.value.mood === 'consensus') {
@@ -211,7 +232,7 @@ onBeforeUnmount(() => {
   stopReactions();
   stopEmotes();
   wide.removeEventListener('change', resize);
-  clearInterval(clock);
+
   timers.forEach(clearTimeout);
 });
 
@@ -219,14 +240,41 @@ onBeforeUnmount(() => {
 const canOpenSeat = (player: PlayerView) =>
   !isMe(player) && (room.playerId.value !== null || room.isHost.value);
 
-function pickTarget(player: PlayerView) {
+function dismissMenu(event: Event) {
+  if (event.target instanceof Element && event.target.closest('[data-seat], [data-seat-menu]'))
+    return;
+  throwAt.value = null;
+}
+onMounted(() => document.addEventListener('pointerdown', dismissMenu));
+onBeforeUnmount(() => document.removeEventListener('pointerdown', dismissMenu));
+function pickTarget(player: PlayerView, event: MouseEvent) {
+  const seat = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const menuWidth = Math.min(window.innerWidth - 16, room.isHost.value ? 354 : 254);
+  const x = Math.max(
+    8,
+    Math.min(window.innerWidth - menuWidth - 8, seat.left + (seat.width - menuWidth) / 2),
+  );
+  menuStyle.value =
+    window.innerWidth < 640
+      ? { left: '8px', right: '8px', bottom: '12px' }
+      : {
+          left: String(x) + 'px',
+          width: String(menuWidth) + 'px',
+          top:
+            String(seat.bottom + 60 > window.innerHeight ? seat.top - 54 : seat.bottom + 4) + 'px',
+        };
   if (!canOpenSeat(player)) return;
   throwAt.value = throwAt.value?.id === player.id ? null : player;
 }
 
 async function removePlayer(player: PlayerView) {
   throwAt.value = null;
-  if (!window.confirm(`Remove ${player.name} from the table? They can sit down again.`)) return;
+  if (
+    !window.confirm(
+      `Remove ${player.name} from the table? This replaces the team link for future joins.`,
+    )
+  )
+    return;
   if ((await room.host('POST', 'kick', { playerId: player.id })) !== null) {
     toast(`${player.name} left the table.`);
   }
@@ -254,20 +302,30 @@ async function decide(points: number) {
   const task = snapshot.value?.task;
   if (task == null || deciding.value) return;
   deciding.value = true;
-  const written = await room.host('POST', 'decide', { points, ref: task.ref });
+  const written = await room.host('POST', 'decide', {
+    points,
+    ref: task.ref,
+    round: snapshot.value?.round,
+  });
   deciding.value = false;
   if (written !== null) toast(`${pointsLabel(points)} SP written to ${task.ref}`, 'success');
 }
 </script>
 
 <template>
-  <section class="relative mx-auto aspect-[4/3] w-full max-w-4xl select-none sm:aspect-[16/9]">
+  <section
+    ref="table"
+    class="relative mx-auto w-full max-w-4xl select-none"
+    :class="compact ? 'compact-table' : 'oval-table'"
+    @keydown.esc="throwAt = null"
+  >
     <div
+      v-if="!compact"
       class="felt absolute inset-[9%_7%] rounded-[50%] border-[10px] border-felt-edge bg-felt shadow-[inset_0_0_60px_rgba(0,0,0,0.35),0_12px_30px_rgba(0,0,0,0.18)]"
     />
 
     <div
-      class="absolute inset-[16%_20%] flex flex-col items-center justify-center gap-2 text-center text-felt-text"
+      class="table-center flex flex-col items-center justify-center gap-2 text-center text-felt-text [overflow-wrap:anywhere]"
     >
       <p v-if="countdown !== null" :key="countdown" class="count text-7xl font-black text-gold">
         {{ countdown }}
@@ -335,7 +393,10 @@ async function decide(points: number) {
             {{ votedCount }} / {{ voters.length }} voted
             <span v-if="snapshot?.autoReveal" class="opacity-80">· auto-reveal</span>
           </p>
-          <div v-if="room.isHost.value" class="mt-1 flex items-center gap-2">
+          <div
+            v-if="room.isHost.value"
+            class="mt-1 flex flex-wrap justify-center items-center gap-2"
+          >
             <button
               type="button"
               :disabled="votedCount === 0"
@@ -389,7 +450,7 @@ async function decide(points: number) {
               <p class="text-[11px] font-semibold tracking-wide text-felt-muted uppercase">
                 Final decision
               </p>
-              <div class="flex max-w-lg flex-wrap justify-center gap-1">
+              <div class="flex max-w-full flex-wrap justify-center gap-1">
                 <button
                   v-for="card in ESTIMATE_CARDS"
                   :key="card"
@@ -425,6 +486,7 @@ async function decide(points: number) {
 
     <div
       v-if="stamped"
+      role="status"
       class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
     >
       <div
@@ -438,9 +500,16 @@ async function decide(points: number) {
     <div
       v-for="seat in seats"
       :key="seat.player.id"
-      class="absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5"
-      :class="seat.below ? 'flex-col-reverse' : 'flex-col'"
-      :style="{ left: seat.left, top: seat.top }"
+      class="seat flex min-w-0 items-center gap-1.5"
+      :class="
+        compact
+          ? 'flex-col-reverse justify-end'
+          : [
+              'absolute -translate-x-1/2 -translate-y-1/2',
+              seat.below ? 'flex-col-reverse' : 'flex-col',
+            ]
+      "
+      :style="compact ? undefined : { left: seat.left, top: seat.top }"
     >
       <div v-if="seat.player.spectator" class="flex h-12 w-9 items-center justify-center">
         <ArtImage kind="emotes" name="eyes" :size="28" label="Just watching" />
@@ -450,7 +519,7 @@ async function decide(points: number) {
           :card="seat.player.card"
           :voted="seat.player.voted"
           :flipped="flipped"
-          :flip-delay="seat.index * FLIP_STAGGER_MS"
+          :flip-delay="Math.min(seat.index, 8) * FLIP_STAGGER_MS"
           :glow="flipped && stats.consensus && seat.player.card !== null"
         />
         <span
@@ -464,13 +533,13 @@ async function decide(points: number) {
       <button
         type="button"
         :data-seat="seat.player.id"
-        class="pop-in relative flex flex-col items-center rounded-card px-1.5 py-0.5 transition-[transform,opacity,filter] duration-200"
+        class="pop-in relative flex max-w-full flex-col items-center rounded-card px-1.5 py-0.5 transition-[transform,opacity,filter] duration-200"
         :class="[
           seat.player.online ? '' : 'opacity-40 grayscale',
           canOpenSeat(seat.player) ? 'cursor-pointer hover:scale-110' : 'cursor-default',
         ]"
         :title="seatTitle(seat.player)"
-        @click="pickTarget(seat.player)"
+        @click="pickTarget(seat.player, $event)"
       >
         <span class="relative block" :class="bouncing.has(seat.player.id) ? 'bounce' : ''">
           <PlayerAvatar :avatar="seat.player.avatar" :size="seatSize" :mine="isMe(seat.player)" />
@@ -494,50 +563,87 @@ async function decide(points: number) {
           </span>
         </span>
         <span
-          class="mt-1 max-w-24 truncate rounded-full bg-surface/90 px-1.5 text-xs font-medium shadow-sm"
+          class="mt-1 w-fit max-w-full truncate rounded-full bg-surface/90 px-1.5 text-xs font-medium shadow-sm"
           :class="isMe(seat.player) ? 'font-semibold text-accent-text' : 'text-text'"
         >
           {{ seat.player.name }}
         </span>
       </button>
-
-      <div
-        v-if="throwAt?.id === seat.player.id"
-        class="pop-in absolute top-full z-20 mt-1 flex items-center gap-1 rounded-full border border-border bg-surface p-1 shadow-popover"
-        role="group"
-        :aria-label="seatTitle(seat.player)"
-      >
-        <template v-if="room.playerId.value !== null">
-          <button
-            v-for="item in THROWABLES"
-            :key="item"
-            type="button"
-            :data-throw="item"
-            class="icon-button h-9 w-9"
-            :title="THROW_LABELS[item]"
-            :aria-label="THROW_LABELS[item]"
-            @click="throwAtTarget(item)"
-          >
-            <ArtImage kind="throwables" :name="item" :size="26" decorative />
-          </button>
-        </template>
-        <template v-if="room.isHost.value">
-          <span
-            v-if="room.playerId.value !== null"
-            class="mx-0.5 h-6 w-px bg-border"
-            aria-hidden="true"
-          />
-          <button
-            type="button"
-            data-remove-player
-            class="h-9 cursor-pointer rounded-full px-3 text-xs font-semibold whitespace-nowrap text-danger-text hover:bg-danger-soft"
-            :title="`Remove ${seat.player.name} from the table`"
-            @click="removePlayer(seat.player)"
-          >
-            Remove
-          </button>
-        </template>
-      </div>
+    </div>
+    <div
+      v-if="throwAt && players.some((p) => p.id === throwAt?.id)"
+      data-seat-menu
+      :style="menuStyle"
+      class="pop-in fixed z-50 flex flex-wrap justify-center items-center gap-1 rounded-2xl border border-border bg-surface p-1 shadow-popover"
+      role="group"
+      :aria-label="seatTitle(throwAt)"
+    >
+      <template v-if="room.playerId.value !== null">
+        <button
+          v-for="item in THROWABLES"
+          :key="item"
+          type="button"
+          :data-throw="item"
+          class="icon-button h-9 w-9"
+          :title="THROW_LABELS[item]"
+          :aria-label="THROW_LABELS[item]"
+          @click="throwAtTarget(item)"
+        >
+          <ArtImage kind="throwables" :name="item" :size="26" decorative />
+        </button>
+      </template>
+      <template v-if="room.isHost.value">
+        <span
+          v-if="room.playerId.value !== null"
+          class="mx-0.5 h-6 w-px bg-border"
+          aria-hidden="true"
+        />
+        <button
+          type="button"
+          data-remove-player
+          class="h-9 cursor-pointer rounded-full px-3 text-xs font-semibold whitespace-nowrap text-danger-text hover:bg-danger-soft"
+          :title="`Remove ${throwAt.name} from the table`"
+          @click="removePlayer(throwAt)"
+        >
+          Remove
+        </button>
+      </template>
     </div>
   </section>
 </template>
+
+<style scoped>
+.oval-table {
+  display: grid;
+  place-items: center;
+  min-height: 34rem;
+  padding: 9rem 22%;
+}
+.oval-table .table-center {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.oval-table .seat {
+  width: 6.5rem;
+}
+.compact-table {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.6rem, 1fr));
+  gap: 1rem 0.25rem;
+  padding: 1rem 0.5rem;
+  background: var(--color-felt);
+  border: 5px solid var(--color-felt-edge);
+  border-radius: 1.5rem;
+}
+.compact-table .table-center {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.compact-table .seat {
+  padding-top: 0.5rem;
+}
+.compact-table .thinking {
+  color: var(--color-felt-muted);
+}
+</style>

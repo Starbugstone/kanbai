@@ -1,10 +1,12 @@
-import { timingSafeEqual } from 'node:crypto';
+import { compress } from 'hono/compress';
+import { bodyLimit } from 'hono/body-limit';
+import { createAccess } from './access.js';
+import { roomEvents, visibleState } from './events.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { zValidator } from '@hono/zod-validator';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
-import { streamSSE } from 'hono/streaming';
 import { z, ZodError, type ZodType } from 'zod';
 import { KanbaiError, type KanbaiClient } from './kanbai.js';
 import {
@@ -20,21 +22,17 @@ import {
   type JoinResponse,
   type TaskSummary,
 } from './protocol.js';
-import { RoomRefusal, type Room, type RoomEvent } from './room.js';
+import { RoomRefusal, type Room } from './room.js';
 
 export interface PokerAppOptions {
   readonly room: Room;
   readonly kanbai: KanbaiClient;
-  /** Secret of the facilitator link: only it picks tasks, reveals and writes estimates. */
+  /** Shared with the local KanbAI launcher to authenticate single-use tickets. */
   readonly hostKey: string;
   /** The link the team opens, shown to the facilitator to share. */
   readonly teamUrl?: string | null;
   readonly staticDir?: string;
 }
-
-const PLAYER_HEADER = 'x-poker-player';
-const HOST_HEADER = 'x-poker-host';
-const HEARTBEAT_MS = 20_000;
 
 const taskSchema = z.object({
   ref: z.string().min(1).max(300),
@@ -72,18 +70,6 @@ function summaryOf(task: TaskSummary): TaskSummary {
   return { ref, host, path, number, title, url, type, priority, estimate, missingStoryPoints };
 }
 
-function eventData(event: RoomEvent): unknown {
-  switch (event.type) {
-    case 'state':
-      return event.snapshot;
-    case 'reaction':
-      return event.reaction;
-    case 'emote':
-      return event.emote;
-    case 'details':
-      return event.details;
-  }
-}
 const avatarSchema = z.enum(AVATARS);
 
 function json<T extends ZodType>(schema: T) {
@@ -104,11 +90,14 @@ function errorResponse(
 
 export function createPokerApp(options: PokerAppOptions) {
   const { room, kanbai } = options;
-  const hostKey = Buffer.from(options.hostKey);
+  const access = createAccess(options.hostKey, options.teamUrl);
+  const events = roomEvents(room);
+  let detailsRequest = 0;
   let deciding = false;
   let detailsRef: string | null = null;
 
   async function loadDetails(): Promise<void> {
+    const request = ++detailsRequest;
     const task = room.currentTask();
     if (task === null) {
       room.setDetails(null);
@@ -117,11 +106,11 @@ export function createPokerApp(options: PokerAppOptions) {
     room.setDetails({ ref: task.ref, details: null, loading: true, error: null });
     try {
       const details = await kanbai.getTaskDetails(task);
-      if (room.currentTask()?.ref !== task.ref) return;
+      if (request !== detailsRequest || room.currentTask()?.ref !== task.ref) return;
       room.updateTask(summaryOf(details));
       room.setDetails({ ref: task.ref, details, loading: false, error: null });
     } catch (error) {
-      if (room.currentTask()?.ref !== task.ref) return;
+      if (request !== detailsRequest || room.currentTask()?.ref !== task.ref) return;
       const message = error instanceof KanbaiError ? error.message : 'The issue could not be read.';
       room.setDetails({ ref: task.ref, details: null, loading: false, error: message });
     }
@@ -135,17 +124,18 @@ export function createPokerApp(options: PokerAppOptions) {
     void loadDetails();
   });
 
-  const playerToken = (c: Context) => c.req.header(PLAYER_HEADER) ?? '';
+  const playerToken = (c: Context) => access.seat(c);
 
   const hostOnly: MiddlewareHandler = async (c, next) => {
-    const given = Buffer.from(c.req.header(HOST_HEADER) ?? '');
-    if (given.length !== hostKey.length || !timingSafeEqual(given, hostKey)) {
-      return errorResponse(c, 403, 'not-host', 'Only the facilitator link can do that.');
+    if (!access.isHost(c)) {
+      return errorResponse(c, 403, 'not-host', 'Open Scrum poker from KanbAI to facilitate.');
     }
     await next();
   };
 
   const app = new Hono()
+    .use('*', access.protect)
+    .use('/api/*', bodyLimit({ maxSize: 1024 * 1024 }))
     .onError((error, c) => {
       if (error instanceof RoomRefusal) {
         const status =
@@ -163,48 +153,39 @@ export function createPokerApp(options: PokerAppOptions) {
       return errorResponse(c, 500, 'internal-error', 'Something went wrong.');
     })
     .get('/api/health', (c) => c.json({ ok: true }))
-    .get('/api/state', (c) => c.json(room.snapshot()))
+    .get('/api/state', (c) => c.json(visibleState(room, playerToken(c))))
+    .post('/api/launch', json(z.object({ ticket: z.string().max(200) })), (c) => {
+      if (!access.launch(c, c.req.valid('json').ticket))
+        return errorResponse(c, 403, 'invalid-launch', 'Open Scrum poker from KanbAI again.');
+      return c.body(null, 204);
+    })
+    .get('/api/host/session', (c) => c.json({ host: access.isHost(c) }))
     .post(
       '/api/join',
-      json(z.object({ name: nameSchema, avatar: avatarSchema.optional() })),
+      json(
+        z.object({
+          name: nameSchema,
+          avatar: avatarSchema.optional(),
+          invite: z.string().optional(),
+        }),
+      ),
       (c) => {
-        const { name, avatar } = c.req.valid('json');
-        return c.json<JoinResponse>(room.join(name, avatar));
+        const { name, avatar, invite } = c.req.valid('json');
+        if (!access.admitted(invite))
+          return errorResponse(
+            c,
+            403,
+            'invite-required',
+            'Ask the facilitator for the current team link.',
+          );
+        const current = room.playerIdOf(playerToken(c));
+        if (current) return c.json<JoinResponse>({ playerId: current });
+        const joined = room.join(name, avatar);
+        access.setSeat(c, joined.token);
+        return c.json<JoinResponse>({ playerId: joined.playerId });
       },
     )
-    .get('/api/events', (c) => {
-      const token = c.req.query('token') ?? '';
-      return streamSSE(c, async (stream) => {
-        // Registered before anything is awaited: a client can go away while `hello` is written.
-        const aborted = new Promise<void>((resolve) => {
-          stream.onAbort(resolve);
-          if (stream.aborted) resolve();
-        });
-        const send = (event: RoomEvent) =>
-          void stream
-            .writeSSE({ event: event.type, data: JSON.stringify(eventData(event)) })
-            .catch(() => undefined);
-        void stream.writeSSE({
-          event: 'hello',
-          data: JSON.stringify({ playerId: room.playerIdOf(token) }),
-        });
-        const unsubscribe = room.subscribe(send);
-        const disconnect = room.connect(token);
-        const heartbeat = setInterval(
-          () => void stream.write(': ping\n\n').catch(() => undefined),
-          HEARTBEAT_MS,
-        );
-        try {
-          send({ type: 'state', snapshot: room.snapshot() });
-          send({ type: 'details', details: room.currentDetails() });
-          await aborted;
-        } finally {
-          clearInterval(heartbeat);
-          unsubscribe();
-          disconnect();
-        }
-      });
-    })
+    .get('/api/events', (c) => events(c, playerToken(c)))
     .post(
       '/api/profile',
       json(
@@ -219,10 +200,16 @@ export function createPokerApp(options: PokerAppOptions) {
         return c.body(null, 204);
       },
     )
-    .post('/api/vote', json(z.object({ card: z.enum(DECK).nullable() })), (c) => {
-      room.vote(playerToken(c), c.req.valid('json').card);
-      return c.body(null, 204);
-    })
+    .post(
+      '/api/vote',
+      json(z.object({ card: z.enum(DECK).nullable(), round: z.number().int() })),
+      (c) => {
+        if (c.req.valid('json').round !== room.snapshot().round)
+          return errorResponse(c, 409, 'round-changed', 'The table has moved to another round.');
+        room.vote(playerToken(c), c.req.valid('json').card);
+        return c.body(null, 204);
+      },
+    )
     .post(
       '/api/react',
       json(z.object({ to: z.string().max(20), emoji: z.enum(THROWABLES) })),
@@ -238,11 +225,21 @@ export function createPokerApp(options: PokerAppOptions) {
     })
     .post('/api/leave', (c) => {
       room.leave(playerToken(c));
+      access.setSeat(c, '');
       return c.body(null, 204);
     })
     .use('/api/host/*', hostOnly)
     .get('/api/host/check', (c) => c.body(null, 204))
-    .get('/api/host/info', (c) => c.json({ teamUrl: options.teamUrl ?? null }))
+    .get('/api/host/info', (c) => c.json({ teamUrl: access.teamLink(c) }))
+    .get('/api/host/queue', (c) => c.json({ queue: room.snapshot().queue }))
+    .post('/api/host/logout', (c) => {
+      access.logout(c);
+      return c.body(null, 204);
+    })
+    .post('/api/host/rotate', (c) => {
+      access.rotate();
+      return c.json({ teamUrl: access.teamLink(c) });
+    })
     .get('/api/host/tasks', async (c) => c.json({ tasks: await kanbai.listTasks() }))
     .post(
       '/api/host/open',
@@ -261,6 +258,9 @@ export function createPokerApp(options: PokerAppOptions) {
     )
     .post('/api/host/close', (c) => {
       room.close();
+      access.rotate();
+      access.logout(c);
+      access.setSeat(c, '');
       return c.body(null, 204);
     })
     .post(
@@ -340,17 +340,22 @@ export function createPokerApp(options: PokerAppOptions) {
     })
     .post('/api/host/kick', json(z.object({ playerId: z.string() })), (c) => {
       room.kick(c.req.valid('json').playerId);
+      access.rotate();
       return c.body(null, 204);
     })
     .post(
       '/api/host/decide',
-      json(z.object({ ref: z.string(), points: z.number().min(0).max(1000) })),
+      json(
+        z.object({ ref: z.string(), round: z.number().int(), points: z.number().min(0).max(1000) }),
+      ),
       async (c) => {
         const task = room.currentTask();
         if (task === null) {
           return errorResponse(c, 409, 'no-task', 'Pick a task before deciding.');
         }
-        const { ref, points } = c.req.valid('json');
+        const { ref, points, round } = c.req.valid('json');
+        if (round !== room.snapshot().round)
+          return errorResponse(c, 409, 'round-changed', 'The table has moved to another round.');
         if (ref !== task.ref) {
           return errorResponse(c, 409, 'task-changed', 'The table has moved on to another task.');
         }
@@ -362,7 +367,7 @@ export function createPokerApp(options: PokerAppOptions) {
         try {
           const written = await kanbai.setStoryPoints(task, points);
           // A session closed during the write keeps the estimate on the issue, not in its history.
-          if (room.session() === session) room.recordDecision(written, points);
+          if (room.session() === session) room.recordDecision(written, points, round);
           return c.json({ task: written });
         } finally {
           deciding = false;
@@ -374,6 +379,10 @@ export function createPokerApp(options: PokerAppOptions) {
 
   if (options.staticDir !== undefined) {
     const root = path.resolve(options.staticDir);
+    app.use('/assets/*', compress(), async (c, next) => {
+      await next();
+      if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable');
+    });
     app.use('*', serveStatic({ root }));
     app.get('*', async (c) => {
       if (c.req.path.startsWith('/assets/')) return c.notFound();

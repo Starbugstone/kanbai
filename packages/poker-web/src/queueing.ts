@@ -7,9 +7,10 @@ import { MAX_QUEUED_AT_ONCE } from '@kanbai/poker-server/protocol';
 export function tasksToQueue<Task extends { readonly ref: string }>(
   shown: readonly Task[],
   selected: ReadonlySet<string>,
-): { tasks: Task[]; trimmed: boolean } {
-  const chosen = shown.filter((task) => selected.has(task.ref));
-  const source = chosen.length > 0 ? chosen : shown;
-  const tasks = source.slice(0, MAX_QUEUED_AT_ONCE);
-  return { tasks, trimmed: tasks.length < source.length };
+  eligible: readonly Task[] = shown,
+  capacity = MAX_QUEUED_AT_ONCE,
+): { tasks: Task[]; trimmed: boolean; full: boolean } {
+  const source = selected.size ? eligible.filter((task) => selected.has(task.ref)) : shown;
+  const tasks = source.slice(0, Math.max(0, capacity));
+  return { tasks, full: capacity <= 0, trimmed: tasks.length < source.length };
 }

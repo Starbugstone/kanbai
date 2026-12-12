@@ -27,9 +27,9 @@ services:
       # KANBAI_CONFIG_DIR at another folder for a demo, so it does not follow your real repositories.
       KANBAI_FORGE: ${KANBAI_FORGE:-real}
       KANBAI_FAKE_SEED: ${KANBAI_FAKE_SEED:-}
-      # The facilitator link, in KanbAI's navigation. KanbAI listens on 127.0.0.1 only, so only this
-      # machine sees it.
+      # Only the local KanbAI server and poker share the signing key for sidebar launches.
       KANBAI_POKER_URL: ${KANBAI_POKER_URL:-}
+      POKER_HOST_KEY: ${POKER_HOST_KEY:-}
     volumes:
       - ${KANBAI_CONFIG_DIR:-${HOME}/.config/kanbai}:/home/node/.config/kanbai
     healthcheck:

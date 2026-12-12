@@ -3,6 +3,8 @@ import type {
   DetailsState,
   Emote,
   JoinResponse,
+  Lobby,
+  TaskSummary,
   PlayerView,
   Reaction,
   RoomSnapshot,
@@ -35,19 +37,18 @@ function store(key: string, value: string | null): void {
   }
 }
 
-/** Takes the facilitator key out of the link (`#host=<key>`), so it does not linger in the URL. */
-function hostKeyFromLink(): string | null {
-  const match = /^#host=([\w-]+)$/.exec(window.location.hash);
-  if (match?.[1] === undefined) return null;
-  history.replaceState(null, '', window.location.pathname + window.location.search);
-  return match[1];
-}
-
 export function createRoom() {
   const snapshot = ref<RoomSnapshot | null>(null);
   const playerId = ref<string | null>(null);
-  const token = ref<string | null>(stored(STORAGE.token));
-  const hostKey = ref<string | null>(hostKeyFromLink() ?? stored(STORAGE.host));
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  store(STORAGE.token, null);
+  store(STORAGE.host, null);
+  const lobby = ref<Lobby | null>(null);
+  const isHost = ref(false);
+  let invite = fragment.get('invite');
+  let voteSequence = 0;
+  let stopped = false;
   const connection = ref<'connecting' | 'live' | 'lost'>('connecting');
   const myCard = ref<Card | null>(null);
   const details = ref<DetailsState | null>(null);
@@ -60,10 +61,19 @@ export function createRoom() {
   const me = computed<PlayerView | null>(
     () => snapshot.value?.players.find((player) => player.id === playerId.value) ?? null,
   );
-  const credentials = () => ({ player: token.value, host: hostKey.value });
-
-  watch(token, (value) => store(STORAGE.token, value));
-  watch(hostKey, (value) => store(STORAGE.host, value), { immediate: true });
+  watch(
+    () => snapshot.value?.queueVersion,
+    async (version, _, onCleanup) => {
+      if (!isHost.value || version === undefined) return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      const answer = await host<{ queue: TaskSummary[] }>('GET', 'queue');
+      if (active && answer && snapshot.value)
+        snapshot.value = { ...snapshot.value, queue: answer.queue };
+    },
+  );
   watch(
     () => [snapshot.value?.round, me.value?.voted] as const,
     ([round, voted], previous) => {
@@ -74,26 +84,17 @@ export function createRoom() {
   function connect(): void {
     events?.close();
     connection.value = 'connecting';
-    const query = token.value === null ? '' : `?token=${encodeURIComponent(token.value)}`;
-    const source = new EventSource(`/api/events${query}`);
+    const source = new EventSource('/api/events');
     events = source;
     source.addEventListener('open', () => (connection.value = 'live'));
     source.addEventListener('error', () => (connection.value = 'lost'));
     source.addEventListener('hello', (event) => {
       const hello = JSON.parse((event as MessageEvent<string>).data) as { playerId: string | null };
       playerId.value = hello.playerId;
-      if (hello.playerId === null && token.value !== null) {
-        // The room was closed or restarted since this browser joined: join again.
-        token.value = null;
-      }
     });
-    source.addEventListener('state', (event) => {
-      const next = JSON.parse((event as MessageEvent<string>).data) as RoomSnapshot;
-      snapshot.value = next;
-      connection.value = 'live';
-      if (token.value !== null && !next.players.some((player) => player.id === playerId.value)) {
-        token.value = null;
-        playerId.value = null;
+    source.addEventListener('lobby', (event) => {
+      const next = JSON.parse((event as MessageEvent<string>).data) as Lobby;
+      if (snapshot.value) {
         toast(
           !next.open
             ? 'The facilitator ended the session.'
@@ -101,7 +102,29 @@ export function createRoom() {
               ? 'You left the table.'
               : 'The facilitator removed you from the table.',
         );
+        if (!next.open) {
+          invite = null;
+          isHost.value = false;
+        }
       }
+      lobby.value = next;
+      playerId.value = null;
+      snapshot.value = null;
+      details.value = null;
+    });
+    source.addEventListener('player', (event) => {
+      const player = JSON.parse((event as MessageEvent<string>).data) as PlayerView;
+      const current = snapshot.value;
+      if (current)
+        snapshot.value = {
+          ...current,
+          players: current.players.map((p) => (p.id === player.id ? player : p)),
+        };
+    });
+    source.addEventListener('state', (event) => {
+      const next = JSON.parse((event as MessageEvent<string>).data) as RoomSnapshot;
+      snapshot.value = { ...next, queue: snapshot.value?.queue ?? [] };
+      connection.value = 'live';
     });
     source.addEventListener('details', (event) => {
       details.value = JSON.parse((event as MessageEvent<string>).data) as DetailsState | null;
@@ -116,42 +139,85 @@ export function createRoom() {
     });
   }
 
-  async function checkHost(): Promise<void> {
-    if (hostKey.value === null) return;
+  async function start() {
     try {
-      await api('GET', '/api/host/check', { credentials: credentials() });
+      const ticket = fragment.get('launch');
+      fragment.delete('launch');
+      if (ticket) await api('POST', '/api/launch', { body: { ticket } });
+      const session = await api<{ host: boolean }>('GET', '/api/host/session');
+      isHost.value = session.host;
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'not-host') {
-        hostKey.value = null;
-        toast('That facilitator link is from an older session.', 'error');
-      }
+      toastError(error);
+    } finally {
+      if (!stopped) connect();
+    }
+  }
+
+  async function teamLink(rotate = false) {
+    const answer = rotate
+      ? await host<{ teamUrl: string }>('POST', 'rotate')
+      : await host<{ teamUrl: string }>('GET', 'info');
+    return answer?.teamUrl ?? null;
+  }
+
+  async function copyTeamLink(rotate = false) {
+    if (rotate && !window.confirm('Replace the invitation? Existing players keep their seats.'))
+      return;
+    const link = await teamLink(rotate);
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast('Team link copied.', 'success');
+    } catch {
+      window.prompt('Copy the team link', link);
     }
   }
 
   async function join(name: string, avatar: string): Promise<void> {
-    const joined = await api<JoinResponse>('POST', '/api/join', { body: { name, avatar } });
+    if (isHost.value) {
+      const link = await teamLink();
+      if (!link) return;
+      invite = new URLSearchParams(new URL(link).hash.slice(1)).get('invite');
+    }
+    const joined = await api<JoinResponse>('POST', '/api/join', {
+      body: { name, avatar, invite: invite ?? '' },
+    });
     store(STORAGE.name, name);
     store(STORAGE.avatar, avatar);
-    token.value = joined.token;
     playerId.value = joined.playerId;
     connect();
   }
 
   async function leave(): Promise<void> {
     leaving = true;
-    await api('POST', '/api/leave', { credentials: credentials() }).catch(() => undefined);
-    leaving = false;
-    token.value = null;
-    playerId.value = null;
-    connect();
+    try {
+      if (isHost.value) {
+        await api('POST', '/api/host/logout');
+        isHost.value = false;
+        invite = null;
+      }
+      await api('POST', '/api/leave');
+      playerId.value = null;
+      snapshot.value = null;
+      details.value = null;
+      connect();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      leaving = false;
+    }
   }
 
   async function vote(card: Card | null): Promise<void> {
+    const round = snapshot.value?.round;
+    if (round === undefined) return;
+    const sequence = ++voteSequence;
     const previous = myCard.value;
     myCard.value = card;
     try {
-      await api('POST', '/api/vote', { body: { card }, credentials: credentials() });
+      await api('POST', '/api/vote', { body: { card, round } });
     } catch (error) {
+      if (sequence !== voteSequence || snapshot.value?.round !== round) return;
       myCard.value = previous;
       toastError(error);
     }
@@ -160,26 +226,20 @@ export function createRoom() {
   async function updateProfile(profile: { name?: string; avatar?: string; spectator?: boolean }) {
     if (profile.name !== undefined) store(STORAGE.name, profile.name);
     if (profile.avatar !== undefined) store(STORAGE.avatar, profile.avatar);
-    await api('POST', '/api/profile', { body: profile, credentials: credentials() }).catch(
-      toastError,
-    );
+    await api('POST', '/api/profile', { body: profile }).catch(toastError);
   }
 
   async function openRoom(roomName: string, name: string, avatar: string): Promise<void> {
-    await api('POST', '/api/host/open', { body: { name: roomName }, credentials: credentials() });
+    await api('POST', '/api/host/open', { body: { name: roomName } });
     await join(name, avatar);
   }
 
   async function emote(emoji: string): Promise<void> {
-    await api('POST', '/api/emote', { body: { emoji }, credentials: credentials() }).catch(
-      toastError,
-    );
+    await api('POST', '/api/emote', { body: { emoji } }).catch(toastError);
   }
 
   async function react(to: string, emoji: string): Promise<void> {
-    await api('POST', '/api/react', { body: { to, emoji }, credentials: credentials() }).catch(
-      toastError,
-    );
+    await api('POST', '/api/react', { body: { to, emoji } }).catch(toastError);
   }
 
   /** A facilitator call; refusals become a toast and resolve to null. */
@@ -190,10 +250,10 @@ export function createRoom() {
   ): Promise<T | null> {
     try {
       return await api<T>(method, `/api/host/${path}`, {
-        credentials: credentials(),
         ...(body === undefined ? (method === 'POST' ? { body: {} } : {}) : { body }),
       });
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'not-host') isHost.value = false;
       toastError(error);
       return null;
     }
@@ -213,22 +273,21 @@ export function createRoom() {
     snapshot,
     details,
     playerId,
-    token,
+    lobby,
+    copyTeamLink,
     me,
     myCard,
     connection,
-    isHost: computed(() => hostKey.value !== null),
+    isHost,
     get savedName() {
       return stored(STORAGE.name) ?? '';
     },
     get savedAvatar() {
       return stored(STORAGE.avatar);
     },
-    start() {
-      connect();
-      void checkHost();
-    },
+    start,
     stop() {
+      stopped = true;
       events?.close();
     },
     join,

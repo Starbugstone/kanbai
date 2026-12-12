@@ -90,11 +90,24 @@ export function taskRoutes(services: Services) {
         const result = await taskWrites.createTask(request);
         return c.json(written(unwrap(result)), 201);
       })
-      .get(TASK, validate('param', taskParam), async (c) => {
-        const ref = await taskRef(c.req.valid('param'));
-        const { task, warnings } = unwrap(await taskReads.getTask(ref));
-        return c.json({ task, warnings });
-      })
+      .get(
+        TASK,
+        validate('param', taskParam),
+        validate('query', z.strictObject({ includeTypes: z.enum(['true', 'false']).optional() })),
+        async (c) => {
+          const ref = await taskRef(c.req.valid('param'));
+          const { task, warnings } = unwrap(await taskReads.getTask(ref));
+          if (c.req.valid('query').includeTypes === 'true') {
+            const rules = await services.repositories.getRules(ref.repo);
+            return c.json({
+              task,
+              warnings,
+              types: rules.ok ? Object.keys(rules.rules.types) : [],
+            });
+          }
+          return c.json({ task, warnings });
+        },
+      )
       // Reads the task from the forge again, past the repository's read cache.
       .post(`${TASK}/refresh`, validate('param', taskParam), async (c) => {
         const ref = await taskRef(c.req.valid('param'));

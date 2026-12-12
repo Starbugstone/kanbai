@@ -32,7 +32,14 @@ const services = await createServices({
   seedFile,
   ...(configFile || forge === 'real' ? {} : { config: await seedConfig(seedFile) }),
 });
-const server = await startServer({ services, port: DEV_PORT });
+const pokerUrl = process.env.KANBAI_POKER_URL?.trim();
+const pokerKey = process.env.POKER_HOST_KEY?.trim();
+const server = await startServer({
+  services,
+  port: DEV_PORT,
+  ...(pokerUrl ? { pokerUrl } : {}),
+  ...(pokerKey ? { pokerKey } : {}),
+});
 console.log(`KanbAI dev API on ${server.url} (forge: ${forge}, seed: ${seedFile})`);
 
 /** An in-memory configuration following every repository of the seed. */

@@ -143,6 +143,29 @@ Implemented in `packages/server/src/`:
 - `staticDir` is served for every other path. A GET that matches no file gets `index.html` (client-side routes) when it is a page navigation (`Accept: text/html`) or its last segment has no file extension, never under `/assets/`; any other miss answers 404, so a stale asset hash fails as a 404, not as HTML with a MIME error.
 - The web app imports `AppType` with `import type` only (`packages/web/src/api.ts`, `hc<AppType>`). ESLint refuses value imports from `@kanbai/server`, any import of `@kanbai/core`, `@kanbai/forges` or `node:*`, and Node globals in `packages/web/src`. The web tsconfig loads Node types only because the server sources it type-checks use them.
 
+### Scrum poker
+
+Run `./docker-up.sh` to generate a fresh secret shared by the two processes. Use **Scrum poker**
+in the local sidebar and **Copy team link** to invite participants. For a manual start, give both
+servers the same random `POKER_HOST_KEY` (32 random bytes, base64url), set `KANBAI_POKER_URL`
+on KanbAI to the facilitator's poker origin and `POKER_PUBLIC_URL` on poker to the team's origin.
+During development, build `@kanbai/web` and run the poker server and poker web dev commands.
+The poker dev API prints its own fake KanbAI URL. Open the sidebar there and set
+`KANBAI_POKER_URL` if Vite uses a port other than 5173.
+
+KanbAI signs single-use launch tickets valid for 60 seconds. A new launch replaces the previous
+facilitator session. The poker app clears URL fragments and uses HttpOnly SameSite=Strict cookies
+for seats and a two-hour facilitator session scoped to `/api/host`. Leaving signs the facilitator
+out. Relaunch from KanbAI to resume. The lobby sees only the session name, open flag and seat
+count. Anyone with the current invitation can join and see issues and results. The pending queue
+is private to the facilitator. Replacing the link or removing a player invalidates outstanding
+invitations and preserves other seats. Ending the session clears all seats and both grants.
+
+The default Docker mapping exposes poker over HTTP on the LAN. Use it only on a trusted network.
+For private work use an HTTPS reverse proxy, set `POKER_PUBLIC_URL` to its HTTPS origin and
+`POKER_LAN_BIND=127.0.0.1` for a proxy on the same host. Preserve the Host header, disable SSE
+buffering and keep KanbAI itself on loopback. HTTPS team cookies carry the Secure flag.
+
 ## Packaging
 
 `kanbai` (`packages/cli`) is the only published package. It is not published yet.
