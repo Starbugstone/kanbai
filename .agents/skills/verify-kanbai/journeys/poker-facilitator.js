@@ -6,16 +6,16 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   if (poker === null) throw new Error('launch this run with --poker');
   const task = `/tasks/acme/web${encodeURIComponent('#')}4`;
 
-  const ada = await newPage('ada');
+  const ada = await poker.openFacilitator('ada');
   ada.on('dialog', (dialog) => dialog.accept());
-  await ada.goto(poker.hostUrl);
+
   await ada.locator('#room-name').fill('Refinement');
   await ada.locator('#name').fill('Ada');
   await ada.locator('button[data-avatar="fox"]').click();
   await ada.getByRole('button', { name: 'Open the table' }).click();
 
   const bob = await newPage('bob');
-  await bob.goto('/');
+  await poker.invite(ada, bob);
   await bob.locator('#name').fill('Bob');
   await bob.locator('button[data-avatar="panda"]').click();
   await bob.getByRole('button', { name: 'Sit down' }).click();
@@ -97,4 +97,8 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   await expect(bob.getByText('The facilitator removed you from the table.')).toBeVisible();
   await expect(bob.getByRole('button', { name: 'Sit down' })).toBeVisible();
   await step('removed', { page: bob });
+  await bob.getByRole('button', { name: 'Sit down' }).click();
+  await expect(bob.getByText('Ask the facilitator for the current team link.')).toBeVisible();
+  await expect(ada.locator('[data-seat]')).toHaveCount(1);
+  await step('expired-invitation', { page: bob });
 }

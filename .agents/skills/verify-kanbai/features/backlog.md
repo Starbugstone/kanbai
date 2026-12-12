@@ -1,8 +1,9 @@
 # Backlog
 
-The backlog lists every open task of the followed repositories in priority order, each row with
-its state band (Blocked, Needs attention, In progress, Ready). Filters and the sort live in the
-URL. The user creates tasks here and changes priority, type and estimate in place.
+The backlog lists open tasks from followed repositories with valid rules, in priority order.
+A team selection keeps shared tasks and the team's own work. Each row has a state band
+(Blocked, Needs attention, In progress, Ready). Filters and sorting live in the URL. The user
+creates tasks here and changes priority, type and estimate in place.
 
 ## Sub-features
 

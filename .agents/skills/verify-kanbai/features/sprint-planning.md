@@ -2,8 +2,8 @@
 
 Sprints are GitHub/GitLab milestones. From the backlog the user enters planning mode, selects
 Ready tasks, sees the planned story points against the team's capacity average, and starts the
-sprint after confirming any warning. Outside planning, a row's sprint menu adds a task to the
-active or next sprint, or removes it.
+sprint after confirming any warning. A row's sprint menu can add a task to the active or next
+sprint or remove it. The menu remains available during planning.
 
 ## Sub-features
 
@@ -12,7 +12,7 @@ active or next sprint, or removes it.
   them and are not in another team's open sprint; other rows have a disabled checkbox and a
   `row-select-reason` (`Not ready`, `Cannot be planned`).
 - `plan-capacity` shows planned SP, the capacity average and a warning beyond 10% apart.
-- `plan-start` starts the sprint, asking for confirmation only when the preview has warnings,
+- `plan-start` starts the sprint, asking for confirmation on preview warnings or if new warnings appear,
   and opens its Kanban (it stays on the backlog when the start itself returns warnings).
 - `sprint-menu` adds a task to the active sprint or the next one, or removes it, each after confirmation.
 
@@ -46,4 +46,4 @@ Preconditions:
 - Leaving planning with a selection that differs from the preselection asks, in a native
   `window.confirm`, `Drop the selected tasks? The sprint has not been started.` Playwright
   dismisses native dialogs by default, which cancels leaving: register `page.on('dialog')`.
-- The new sprint is numbered after the highest existing milestone (Sprint 1 exists, so Sprint 2).
+- The new sprint is numbered after the highest sprint milestone in the current team scope (Sprint 1 exists, so Sprint 2).

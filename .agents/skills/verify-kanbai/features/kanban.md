@@ -15,8 +15,8 @@ active sprint it offers to start one.
 ## How to get to it (user POV)
 
 - `Kanban` in the side navigation, or `/kanban`.
-- After starting a sprint without warnings, the app lands on the Kanban (with warnings it stays
-  on the backlog).
+- Confirming preview warnings can still take you to Kanban. Warnings returned by the start
+  itself keep you on the backlog.
 
 ## Driving it with verify-kanbai
 
@@ -39,6 +39,10 @@ Preconditions:
   progress opens the dialog `Start acme/api#3`; `take-over-cancel` leaves it, `take-over-keep`
   starts it and keeps bob, `take-over-confirm` (`Take over and start`) assigns alice. See
   `e2e/tests/screens.spec.ts`.
+
+- **Abandon a sprint task.** On fresh `basic`, open `/tasks/acme/api%233`, abandon it with a
+  reason, then return to `/kanban`. The card appears in Done with an Abandoned badge and
+  dragging disabled. Its points count toward the total only. Progress stays at 0 of 12.
 
 ## Gotchas
 

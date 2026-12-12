@@ -57,14 +57,14 @@ Read it, pick the feature your change touches, and follow its recipe.
      of the seed. `--follow none` starts with nothing followed.
    - `--poker`: also starts the built poker room (`packages/poker-server/dist/main.js`) on a free
      loopback port, talking to this instance. `kanbai serve` gets `KANBAI_POKER_URL`, so its side
-     navigation links the room. The state gains `poker`: `url`, `hostKey` (random per run) and
-     the room's `pid` and `log`.
+     navigation can launch a facilitator. The two processes share a fresh secret in memory.
+     The state gains `poker` with the room's `url`, `pid` and `log`.
    - `--docker`: runs KanbAI and the poker room in the Docker stack of `compose.yaml` instead of
      the local build, on the fake forge with the run's seed and configuration. It builds the image
      from the checkout (minutes the first time) under names of the run's own: compose project,
      containers `kanbai-verify-<run>-{kanbai,poker}` and image `kanbai-verify-<run>:latest`, so the
      user's `kanbai` containers and `kanbai:local` image are left alone. `docker-up.sh` is not
-     used: it reads the real forge tokens. As in compose, KanbAI is published on the loopback and
+     used. It normally reads real forge tokens. As in compose, KanbAI is published on the loopback and
      the room on every interface. The state gains `docker` (project, containers, image, ports,
      `lanIp`) and `poker` without pids. Not with `--poker`, which it includes.
 
@@ -76,7 +76,7 @@ Read it, pick the feature your change touches, and follow its recipe.
 
 ## Doctor
 
-Run it after launch, and again whenever anything looks off. It only reads:
+Run it after launch and after a failed drive. It leaves the room and forge state intact.
 
 ```bash
 .agents/skills/verify-kanbai/scripts/verify-kanbai.js doctor --run backlog-1
@@ -86,7 +86,9 @@ It checks that the process started by this run is alive, `/api/health` answers `
 `/api/me` answers `alice` for every followed host, `/backlog` serves the web app, no file under
 `packages/{core,forges,server,web,cli}/src` changed after the build, and `HEAD` is the commit
 the run launched on. With `--poker` it also checks that the room's process is alive, its
-`/api/health` answers, it accepts the run's host key, it serves its web app, KanbAI's
+`/api/health` answers, it serves its web app, an anonymous visitor has no host session, and KanbAI
+issues a launch redirect to the room. Doctor discards that ticket. The poker journeys
+exercise redemption through the sidebar. Doctor also checks that KanbAI's
 `/api/health` returns its URL as `pokerUrl`, and no file under `packages/poker-{server,web}/src`
 changed after the poker build. With `--docker` it checks both containers are running (KanbAI
 healthy) and no source changed after the image was built, in place of the pids and build
@@ -120,14 +122,17 @@ export default async function ({ page, expect, step, note, unique, readConfig, u
 - `note(key, value)`: a value for `result.json` (a created task's reference, for example).
 - `unique(text)`: appends a run-unique suffix, so a title cannot collide with an earlier run.
 - `readConfig()`: the run's configuration file, to prove a Repositories change was saved.
-- `poker`: with `--poker`, `{ url, hostKey, hostUrl }`, where `hostUrl` is the facilitator link
-  (`<url>/#host=<hostKey>`); `null` otherwise.
+- With `--poker` or `--docker`, `poker.url` is the public lobby. Otherwise `poker` is null.
+  On a fresh run, `const ada = await poker.openFacilitator('ada')` opens the room through
+  the sidebar on the main page. For each player, use `const bob = await newPage('bob')`
+  then `await poker.invite(ada, bob)`. This clicks **Copy team link** and opens the invitation
+  on the run's loopback origin. Keep ticket and invitation values out of notes and screenshots.
 - `newPage(name)`: another page in a browser context of its own (own cookies and storage, so its
   own poker player), pointed at the poker room when there is one (`{ baseURL }` to change it).
   Its console errors, API calls and steps carry its name.
 - `step(label, { page })`: captures that page instead of `page`.
 
-The shipped journeys are in `journeys/`, one per feature of the map. To prove something new,
+The shipped journeys are in `journeys/` and listed in the feature map. To prove something new,
 copy the closest one into your scratch directory as a `.mjs` file and change it. Use the
 `data-testid` attributes of `packages/web/src` and the selectors of `e2e/tests/*.spec.ts`: they
 are the stable handles. Rows and cards carry `data-ref="acme/api#2"`, Kanban columns `data-status`, saved
@@ -206,8 +211,6 @@ Runs are independent: own port, own seed, own configuration file. Several can ru
 
 - The real forges. Writes would land on real repositories; use the `run-app` skill to show the
   user the real app instead.
-- `docker-up.sh` itself (it reads the real tokens; `--docker` runs the same `compose.yaml`), and
+- `docker-up.sh` itself (it normally reads real tokens; `--docker` runs the same `compose.yaml`), and
   a LAN player on another device: the doctor reaches the room on this machine's own LAN address,
   not from a second machine, whose firewall may still refuse.
-- GitLab uploads, time tracking and the team setting have e2e specs (`e2e/tests/`) but no
-  journey here yet. Their seeds (`TRACKED_SPRINT_SEED`, GitLab seeds) launch with `--seed`.

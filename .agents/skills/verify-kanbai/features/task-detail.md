@@ -7,8 +7,9 @@ here and moves the task through its workflow.
 
 ## Sub-features
 
-- `task-fields` edits title, type, priority, story points and assignee.
+- `task-fields` edits title, type, priority, story points, assignee and team when the repository declares teams.
 - `task-content` edits the description and Definition of Done.
+- `task-uploads` attaches a file in the GitLab description editor. On GitHub the editor links to the issue.
 - `task-comment` posts a Markdown comment from the History tab.
 - `task-workflow` offers Start (To do task of the active sprint), Block with a reason, Unblock, Abandon with a reason, Reopen (Done or Abandoned task), Pause, Resume, Back to To do, Add to active sprint.
 - `task-problem` explains a reference that is invalid, ambiguous or of a repository not followed.
@@ -43,6 +44,11 @@ Preconditions:
   active sprint").
 - **Bad references.** Open `/tasks/not-a-reference`: `task-problem` reads `Not a task
 reference`. Open `/tasks/acme/unknown%231`: `Repository not followed`.
+- **GitLab attachment.** Launch with `--seed e2e:GITLAB_REVIEWS_SEED --follow acme/api` and run
+  `vk journey --run <id> .agents/skills/verify-kanbai/journeys/gitlab-upload.js`.
+  Attach `export mockup.png` to issue 2. Check the Markdown, save and reload. The image URL
+  includes the GitLab project ID and `export_mockup.png`. External image fetches are blocked,
+  so this checks the link and its alternative text.
 
 ## Gotchas
 

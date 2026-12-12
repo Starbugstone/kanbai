@@ -11,7 +11,7 @@ renaming and unfollowing only change the configuration file.
 - `repo-missing-rules` refuses a repository without `.kanbai.yaml` and shows the default file to commit.
 - `repo-name` sets or clears a display name, shown instead of the path across screens.
 - `repo-unfollow` stops following a repository after confirmation.
-- `repo-team` chooses the user's team when `.kanbai.yaml` declares teams.
+- `repo-team` chooses a declared team or clears a saved preference.
 
 ## How to get to it (user POV)
 
@@ -35,6 +35,10 @@ Preconditions:
   field keeps it and `config.json` has `"name": "Billing API"`.
 - **Unfollow.** The row's `Unfollow` button and the dialog's `confirm-confirm` bring back
   `repos-empty`; `config.json` has no repository.
+- **Clear a saved team.** On a fresh `basic` run, use `vk cli --run <id> -- team api --json`
+  then `vk journey --run <id> .agents/skills/verify-kanbai/journeys/team-setting.js`.
+  Open Repositories and select **No team**. The saved preference disappears from the run's
+  configuration. The selector disappears too because neither repository declares teams.
 
 ## Gotchas
 
@@ -42,6 +46,4 @@ Preconditions:
   one console error in `result.json`.
 - Proof of a Repositories change includes the configuration file (`readConfig()` in a journey):
   it is where the followed list and display names live.
-- `repo-team` has no recipe: it appears only when a followed repository declares `teams` in its
-  `.kanbai.yaml`, and no seed here does.
 - The run's configuration file is the one `launch` wrote, never the user's own.

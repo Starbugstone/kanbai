@@ -230,7 +230,15 @@ function compose(docker, args, log) {
       docker.override,
       ...args,
     ],
-    { cwd: REPO_ROOT, encoding: 'utf8', timeout: DOCKER_TIMEOUT_MS },
+    {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: DOCKER_TIMEOUT_MS,
+      // Compose gives the shell priority over --env-file. Only use this run's settings.
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^(?:KANBAI_|POKER_)/.test(key)),
+      ),
+    },
   );
   if (log !== undefined) {
     writeFileSync(log, `$ docker compose ${args.join(' ')}\n${result.stdout}${result.stderr}\n`, {
@@ -255,7 +263,7 @@ async function launchDocker({ run, dirs, seedFile, repoPaths, forge, host }) {
   writeJson(configFile, { version: 1, repos: repoPaths.map((path) => ({ forge, host, path })) });
   const kanbaiPort = await freePort();
   const pokerPort = await freePort();
-  const hostKey = randomBytes(12).toString('hex');
+  const hostKey = randomBytes(32).toString('hex');
   const lanIp = lanAddress();
   const name = `kanbai-verify-${run.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
   const docker = {
@@ -284,6 +292,7 @@ async function launchDocker({ run, dirs, seedFile, repoPaths, forge, host }) {
     Object.entries(env)
       .map(([key, value]) => `${key}=${value}\n`)
       .join(''),
+    { mode: 0o600 },
   );
   const service = (container) =>
     `    image: ${docker.image}\n    container_name: ${container}\n    restart: 'no'\n`;
@@ -309,7 +318,7 @@ async function launchDocker({ run, dirs, seedFile, repoPaths, forge, host }) {
     forge: 'fake',
     configFile,
     log: docker.log,
-    poker: { pid: null, url: pokerUrl, hostKey, log: docker.log },
+    poker: { pid: null, url: pokerUrl, log: docker.log },
     docker: { ...docker, ports: { kanbai: kanbaiPort, poker: pokerPort }, builtAt },
   };
 }
@@ -366,6 +375,7 @@ async function launch(args) {
   const configFile = join(dirs.run, 'config.json');
   writeJson(configFile, { version: 1, repos: repoPaths.map((path) => ({ forge, host, path })) });
 
+  const hostKey = randomBytes(32).toString('hex');
   const pokerPort = withPoker ? await freePort() : null;
   const pokerUrl = pokerPort === null ? null : `http://127.0.0.1:${pokerPort}`;
 
@@ -376,7 +386,8 @@ async function launch(args) {
       KANBAI_FORGE: 'fake',
       KANBAI_FAKE_SEED: seedFile,
       KANBAI_CONFIG: configFile,
-      ...(pokerUrl === null ? {} : { KANBAI_POKER_URL: pokerUrl }),
+      KANBAI_POKER_URL: pokerUrl ?? '',
+      POKER_HOST_KEY: withPoker ? hostKey : '',
     },
     log,
   );
@@ -392,7 +403,6 @@ async function launch(args) {
   let poker = null;
   if (pokerUrl !== null) {
     const pokerLog = join(dirs.run, 'poker.log');
-    const hostKey = randomBytes(12).toString('hex');
     const pokerChild = spawnDetached(
       [POKER_MAIN],
       {
@@ -410,7 +420,7 @@ async function launch(args) {
       rmSync(dirs.run, { recursive: true, force: true });
       fail('the poker room did not start');
     }
-    poker = { pid: pokerChild.pid, url: pokerUrl, hostKey, log: pokerLog };
+    poker = { pid: pokerChild.pid, url: pokerUrl, log: pokerLog };
   }
 
   return saveLaunch(dirs, {
@@ -505,8 +515,24 @@ async function doctorPoker(state, check) {
   try {
     const health = await getJson(poker.url, '/api/health');
     check('poker api health', health.status === 200, `${health.status} ${health.body}`);
-    const key = await getJson(poker.url, '/api/host/check', { 'x-poker-host': poker.hostKey });
-    check('poker host key accepted', key.status === 204, `${key.status}`);
+    // Never exchange a ticket here. A new session would sign out the browser under test.
+    const launch = await fetch(state.url + '/api/poker/launch', {
+      method: 'POST',
+      headers: { origin: state.url },
+      redirect: 'manual',
+    });
+    check(
+      'local facilitator launch',
+      launch.status === 303 &&
+        launch.headers.get('location')?.startsWith(poker.url + '/#launch=') === true,
+      String(launch.status),
+    );
+    const guest = await getJson(poker.url, '/api/host/session');
+    check(
+      'anonymous visitor has no host access',
+      guest.status === 200 && JSON.parse(guest.body).host === false,
+      String(guest.status),
+    );
     const page = await fetch(`${poker.url}/`, { headers: { accept: 'text/html' } });
     const html = await page.text();
     check(
@@ -607,9 +633,7 @@ async function journey(args) {
   const blockedExternal = [];
   const origins = [state.url, ...(state.poker ? [state.poker.url] : [])];
   const local = (url) =>
-    origins.some((origin) => url.startsWith(origin)) ||
-    url.startsWith('data:') ||
-    url.startsWith('blob:');
+    origins.includes(new URL(url).origin) || url.startsWith('data:') || url.startsWith('blob:');
   const consoleErrors = [];
   const apiCalls = [];
   const pageNames = new Map();
@@ -629,7 +653,9 @@ async function journey(args) {
         return route.abort('blockedbyclient');
       },
     );
-    const opened = await context.newPage();
+    return observe(await context.newPage(), name);
+  };
+  const observe = (opened, name) => {
     pageNames.set(opened, name);
     opened.on('console', (message) => {
       if (message.type() !== 'error') return;
@@ -666,7 +692,7 @@ async function journey(args) {
     steps.push({
       label,
       ...(name === 'main' ? {} : { page: name }),
-      url: target.url(),
+      url: target.url().split('#')[0],
       screenshot: `${base}.png`,
       aria: `${base}.aria.yml`,
     });
@@ -680,8 +706,40 @@ async function journey(args) {
     poker: state.poker
       ? {
           url: state.poker.url,
-          hostKey: state.poker.hostKey,
-          hostUrl: `${state.poker.url}/#host=${state.poker.hostKey}`,
+          async openFacilitator(name) {
+            await page.goto('/backlog');
+            // The form's redirect happens before the new tab has a Page event.
+            const [opened, launch] = await Promise.all([
+              page.context().waitForEvent('page', { timeout: 15000 }),
+              page
+                .context()
+                .waitForEvent('response', (r) => r.url() === state.url + '/api/poker/launch'),
+              page.getByRole('button', { name: 'Scrum poker' }).click(),
+            ]);
+            apiCalls.push({
+              method: launch.request().method(),
+              path: '/api/poker/launch',
+              status: launch.status(),
+            });
+            expect(launch.status()).toBe(303);
+            const facilitator = observe(opened, name);
+            await expect(
+              facilitator.getByRole('heading', { name: 'Open the table' }),
+            ).toBeVisible();
+            return facilitator;
+          },
+          async invite(facilitator, player) {
+            const [info] = await Promise.all([
+              facilitator.waitForResponse((r) => r.url() === state.poker.url + '/api/host/info'),
+              facilitator.getByRole('button', { name: 'Copy team link' }).click(),
+            ]);
+            const { teamUrl } = await info.json();
+            // The Docker invitation points at the LAN. Keep browser traffic on loopback.
+            const { hash } = new URL(teamUrl);
+            if (!hash.startsWith('#invite=')) throw new Error('Missing team invitation');
+            await player.goto('/' + hash);
+            await expect(player).toHaveURL(state.poker.url + '/');
+          },
         }
       : null,
     newPage: (name, { baseURL } = {}) => {
@@ -724,6 +782,11 @@ async function journey(args) {
     apiCalls,
     at: new Date().toISOString(),
   };
+  // Playwright may include a navigation URL in an exception or console error.
+  const redact = (text) => text.replace(/#(?:launch|invite)=[A-Za-z0-9._-]+/g, '#redacted');
+  if (result.error) result.error = redact(result.error);
+  result.consoleErrors = result.consoleErrors.map(redact);
+  result.blockedExternal = result.blockedExternal.map(redact);
   writeJson(join(out, 'result.json'), result);
   console.log(`${result.passed ? 'PASSED' : 'FAILED'} ${name}: evidence in ${out}`);
   if (error !== null) console.error(result.error);

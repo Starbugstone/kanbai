@@ -5,14 +5,12 @@
 export default async function ({ page, expect, step, note, poker, newPage }) {
   if (poker === null) throw new Error('launch this run with --poker');
 
-  // KanbAI links the room from its side navigation.
-  await page.goto('/backlog');
-  const link = page.getByRole('link', { name: 'Scrum poker' });
-  await expect(link).toHaveAttribute('href', poker.url);
+  const ada = await poker.openFacilitator('ada');
+  ada.on('dialog', (dialog) => dialog.accept());
 
   // Bob arrives before the room is open: he keeps a seat in the lobby.
   const bob = await newPage('bob');
-  await bob.goto('/');
+  await poker.invite(ada, bob);
   await expect(bob.getByRole('heading', { name: 'The table is not open yet' })).toBeVisible();
   await bob.locator('#name').fill('Bob');
   await bob.locator('button[data-avatar="panda"]').click();
@@ -20,11 +18,7 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   await expect(bob.getByRole('button', { name: /Waiting/ })).toBeVisible();
   await step('lobby', { page: bob });
 
-  // Ada opens the room with the facilitator link; Bob sits down by himself.
-  const ada = await newPage('ada');
-  ada.on('dialog', (dialog) => dialog.accept());
-  await ada.goto(poker.hostUrl);
-  await expect(ada.getByRole('heading', { name: 'Open the table' })).toBeVisible();
+  // Ada opens the room from KanbAI; Bob sits down by himself.
   await ada.locator('#room-name').fill('Sprint 3 refinement');
   await ada.locator('#name').fill('Ada');
   await ada.locator('button[data-avatar="fox"]').click();
@@ -33,7 +27,7 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   await expect(bob.locator('[data-seat]')).toHaveCount(2);
 
   const chloe = await newPage('chloe');
-  await chloe.goto('/');
+  await poker.invite(ada, chloe);
   await chloe.locator('#name').fill('Chloé');
   await chloe.locator('button[data-avatar="unicorn"]').click();
   await chloe.getByRole('button', { name: 'Sit down' }).click();
@@ -42,9 +36,19 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   // Ada queues acme/web#1 from KanbAI's backlog: with an empty table it goes straight on it.
   await ada.getByRole('button', { name: 'Backlog' }).click();
   await ada.getByLabel('Select acme/web#1').check();
+  await ada.getByPlaceholder('Filter').fill('acme/api');
+  await expect(ada.getByLabel('Select acme/web#1')).toHaveCount(0);
+  await step('hidden-selection', { page: ada });
   await ada.getByRole('button', { name: 'Queue 1 selected' }).click();
   await expect(bob.getByText('Dark mode toggle').first()).toBeVisible();
   await expect(bob.getByText('Facilitator', { exact: true })).toHaveCount(0);
+  await expect(ada.getByRole('button', { name: 'Queue · 0' })).toBeVisible();
+  const lobby = await newPage('visitor');
+  await lobby.goto('/');
+  await expect(lobby.getByRole('heading', { name: 'Pull up a chair' })).toBeVisible();
+  const publicState = await lobby.evaluate(async () => (await fetch('/api/state')).json());
+  expect(publicState).toEqual({ open: true, name: 'Sprint 3 refinement', playerCount: 3 });
+  await step('public-lobby', { page: lobby });
   await step('task-on-table', { page: ada });
 
   // Bob throws a tomato at Ada: the sprite flies on every screen, then goes away.
@@ -82,6 +86,6 @@ export default async function ({ page, expect, step, note, poker, newPage }) {
   // Ada ends the session: everyone goes back to the lobby.
   await ada.getByRole('button', { name: 'End session' }).click();
   await expect(bob.getByRole('heading', { name: 'The table is not open yet' })).toBeVisible();
-  await expect(ada.getByRole('heading', { name: 'Open the table' })).toBeVisible();
+  await expect(ada.getByRole('heading', { name: 'The table is not open yet' })).toBeVisible();
   await step('ended', { page: bob });
 }

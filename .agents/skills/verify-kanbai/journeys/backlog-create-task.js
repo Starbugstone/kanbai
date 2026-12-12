@@ -6,6 +6,21 @@ export default async function ({ page, expect, step, note, unique }) {
   const rows = page.getByTestId('backlog-row');
   await expect(rows.first()).toBeVisible();
   await step('backlog-before');
+  await page.getByTestId('backlog-sort').selectOption('newest');
+  await page.getByTestId('filter-toggle-type').click();
+  await page
+    .locator('[data-testid="filter-option-type"][data-value="feature-development"]')
+    .check();
+  await expect(page).toHaveURL(/[?&]type=feature-development(&|$)/);
+  await page.reload();
+  await expect(page.getByTestId('backlog-sort')).toHaveValue('newest');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAttribute('data-ref', 'acme/api#6');
+  await step('filtered-after-reload');
+  await page.getByTestId('filters-clear').click();
+  await expect(page).toHaveURL(/\/backlog\?sort=newest$/);
+  await expect(rows).toHaveCount(9);
+  await step('filters-cleared');
 
   await page.getByTestId('new-task-open').click();
   const form = page.getByTestId('new-task-form');

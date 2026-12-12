@@ -1,9 +1,9 @@
 # CLI
 
-`kanbai` does everything the web UI does except starting and closing a sprint, calling the
-services directly with no server. It prints text for humans and, with `--json`, one JSON
-document for agents. Exit codes: 0 success, 1 business refusal, 2 usage error, 3 forge, auth or
-internal error (including partial writes). The contract is `docs/cli.md`.
+`kanbai` calls the services directly and prints text or a single JSON document with `--json`.
+Exit code 0 means success, 1 a business refusal, 2 a usage error and 3 a forge, authentication
+or internal error. See `docs/cli.md` for the contract. Starting and closing sprints require the
+web app.
 
 ## Sub-features
 
@@ -31,8 +31,11 @@ Preconditions:
   `task.status` is `in-progress` and `task.assignee.login` is `alice`.
 - **Create a task.** Run `vk cli --run cli-1 -- create --repo acme/api --title "Rotate the API keys" --type bugfix --story-points 2 --dod "Old keys are refused" --json`.
   Exit 0; `task.ready` is `true`, `task.estimate` 2.
-- **Refusal.** Run `vk cli --run cli-1 -- get acme/api#999 --json`. Exit 1; stderr is
+- **Refusal.** Run `vk cli --run cli-1 -- get acme/api#999 --json`. Exit 1. The transcript's stderr is
   `{"error":{"code":"task-not-found",...}}`.
+- **Partial edit.** Run `vk cli --run cli-1 -- edit acme/api#2 --title "Export invoices monthly" --type chore --json`.
+  The content is written before the type is refused. Expect exit 1, `unknown-type` and
+  `Already written: content.` in the transcript. The helper also prints the transcript path.
 - **Proof.** The `cli-NN.json` transcripts in the evidence directory.
 
 ## Gotchas

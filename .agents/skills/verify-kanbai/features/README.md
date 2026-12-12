@@ -54,13 +54,11 @@ this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with veri
 ## Features
 
 - [Backlog](./backlog.md): list, filters and sort in the URL, task creation, inline priority and estimate.
-- [Task screen](./task-detail.md): edit fields and description, comments, Start, Block, Abandon, Reopen.
+- [Task screen](./task-detail.md): edit fields and description, comments, GitLab attachments, Start, Block, Abandon, Reopen.
 - [Kanban](./kanban.md): the active sprint's board, drag between columns, task creation into the sprint.
 - [Sprint planning](./sprint-planning.md): start a sprint from the backlog, add or remove a task from a sprint.
-- [Sprint closing and reports](./sprint-close-reports.md): closing form, closed sprint, meeting report.
-- [Repositories](./repositories.md): follow, missing `.kanbai.yaml`, display name, unfollow.
+- [Sprint closing and reports](./sprint-close-reports.md): closing form, tracked hours, closed sprint, meeting report.
+- [Repositories](./repositories.md): follow, missing `.kanbai.yaml`, display name, team setting, unfollow.
 - [Reviews](./reviews.md): pull/merge requests waiting for the user's approval.
 - [CLI](./cli.md): `kanbai` commands for humans and agents, with JSON output and exit codes.
 - [Scrum poker](./poker.md): the poker room beside KanbAI, several players, estimates written to the issue.
-
-Not mapped yet: GitLab uploads, time tracking, the team setting.
