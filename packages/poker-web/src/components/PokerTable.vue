@@ -21,6 +21,7 @@ import { toast } from '../toasts.js';
 import ArtImage from './ArtImage.vue';
 import PlayerAvatar from './PlayerAvatar.vue';
 import PlayingCard from './PlayingCard.vue';
+import PokerIcon from './PokerIcon.vue';
 
 const COUNTDOWN_STEP_MS = 200;
 const FLIP_STAGGER_MS = 70;
@@ -316,13 +317,10 @@ async function decide(points: number) {
   <section
     ref="table"
     class="relative mx-auto w-full max-w-4xl select-none"
-    :class="compact ? 'compact-table' : 'oval-table'"
+    :class="compact ? 'compact-table felt' : 'oval-table'"
     @keydown.esc="throwAt = null"
   >
-    <div
-      v-if="!compact"
-      class="felt absolute inset-[9%_7%] rounded-[50%] border-[10px] border-felt-edge bg-felt shadow-[inset_0_0_60px_rgba(0,0,0,0.35),0_12px_30px_rgba(0,0,0,0.18)]"
-    />
+    <div v-if="!compact" class="felt absolute inset-[9%_7%] rounded-[50%]" />
 
     <div
       class="table-center flex flex-col items-center justify-center gap-2 text-center text-felt-text [overflow-wrap:anywhere]"
@@ -347,7 +345,10 @@ async function decide(points: number) {
             </p>
           </div>
           <p v-else key="free" class="text-base font-semibold sm:text-lg">
-            {{ room.isHost.value ? 'Pick a task in the panel →' : 'Free round' }}
+            <template v-if="room.isHost.value">
+              Pick a task in the panel <PokerIcon name="next" class="max-lg:rotate-90" />
+            </template>
+            <template v-else>Free round</template>
           </p>
         </Transition>
 
@@ -400,11 +401,11 @@ async function decide(points: number) {
             <button
               type="button"
               :disabled="votedCount === 0"
-              class="cursor-pointer rounded-full bg-gold px-5 py-1.5 font-bold text-card-text shadow transition enabled:hover:scale-105 enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+              class="inline-flex items-center gap-1.5 cursor-pointer rounded-full bg-gold px-5 py-1.5 font-bold text-card-text shadow transition enabled:hover:scale-105 enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
               :class="votedCount > 0 && votedCount === voters.length ? 'pulse-ring' : ''"
               @click="room.host('POST', 'reveal')"
             >
-              Reveal
+              <PokerIcon name="reveal" :size="18" /> Reveal
             </button>
             <template v-if="timerLeft === null">
               <button
@@ -493,7 +494,7 @@ async function decide(points: number) {
         class="stamp rounded-2xl border-4 border-gold bg-card px-6 py-3 text-center text-card-text shadow-popover"
       >
         <p class="text-4xl font-black">{{ pointsLabel(stamped.points) }} SP</p>
-        <p class="font-mono text-xs">{{ stamped.task.ref }} ✓</p>
+        <p class="font-mono text-xs">{{ stamped.task.ref }} <PokerIcon name="check" /></p>
       </div>
     </div>
 
@@ -632,8 +633,7 @@ async function decide(points: number) {
   grid-template-columns: repeat(auto-fit, minmax(4.6rem, 1fr));
   gap: 1rem 0.25rem;
   padding: 1rem 0.5rem;
-  background: var(--color-felt);
-  border: 5px solid var(--color-felt-edge);
+  border-width: 6px;
   border-radius: 1.5rem;
 }
 .compact-table .table-center {

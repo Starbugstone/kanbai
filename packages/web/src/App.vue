@@ -143,7 +143,7 @@ onMounted(() => {
               data-testid="nav-poker"
               class="flex w-full cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-1.75 text-[13px] text-text-secondary no-underline hover:bg-surface-hover hover:text-text"
             >
-              <AppIcon name="meeting" />
+              <AppIcon name="poker" />
               Scrum poker
               <AppIcon name="external" :size="12" class="ml-auto text-text-muted" />
             </button>

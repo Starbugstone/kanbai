@@ -53,6 +53,18 @@ describe('JoinScreen', () => {
     expect(join).toHaveBeenCalledWith('Ada', 'owl');
   });
 
+  it('keeps the selected portrait in the compact picker and updates the preview', async () => {
+    const { screen } = mountJoin('snail');
+
+    expect(screen.findAll('button[data-avatar]')).toHaveLength(8);
+    expect(screen.get('button[aria-pressed="true"]').attributes('aria-label')).toBe('Snail');
+    expect(screen.findAll('img[data-art="avatars/snail"]')).toHaveLength(2);
+
+    await screen.get('button[data-avatar="panda"]').trigger('click');
+    expect(screen.findAll('img[data-art="avatars/panda"]')).toHaveLength(2);
+    expect(screen.find('img[data-art="avatars/snail"]').exists()).toBe(false);
+  });
+
   it('picks a real avatar when an older version saved an emoji', async () => {
     const { screen, join } = mountJoin('🦊');
 

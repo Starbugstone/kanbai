@@ -57,14 +57,14 @@
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
 
-  --color-felt: #1e6b58;
-  --color-felt-edge: #7a4f2c;
+  --color-felt: #08665d;
+  --color-felt-edge: #292541;
   --color-felt-text: #e9f5ef;
   --color-felt-muted: #f3fff9;
-  --color-card: #fffdf7;
-  --color-card-text: #1f1e1c;
-  --color-card-back: #2f6fd6;
-  --color-card-back-alt: #4b85e0;
+  --color-card: #fffcf2;
+  --color-card-text: #241e39;
+  --color-card-pip: #e9435e;
+  --color-card-edge: #d3ccbd;
   --color-gold: #f2c14e;
 }
 
@@ -111,11 +111,10 @@
 
     --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
 
-    --color-felt: #174f42;
-    --color-felt-edge: #4f331d;
+    --color-felt: #074e4a;
+    --color-felt-edge: #19172b;
     --color-card: #f4f1e8;
-    --color-card-back: #3b6fc0;
-    --color-card-back-alt: #5585d2;
+    --color-card-edge: #b6ad98;
   }
 }
 
@@ -153,11 +152,27 @@
 
 @layer components {
   .card-back {
-    background: repeating-linear-gradient(
-      45deg,
-      var(--color-card-back) 0 6px,
-      var(--color-card-back-alt) 6px 12px
-    );
+    background: var(--color-accent) url('./art/card-back.svg') center / 100% 100% no-repeat;
+  }
+
+  .printed-card::before,
+  .printed-card::after {
+    content: '';
+    position: absolute;
+    width: 0.32em;
+    height: 0.42em;
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background: var(--color-card-pip);
+  }
+
+  .printed-card::before {
+    top: 0.22em;
+    left: 0.22em;
+  }
+
+  .printed-card::after {
+    bottom: 0.22em;
+    right: 0.22em;
   }
 
   .flip {
@@ -186,10 +201,32 @@
   }
 
   .hand-card {
+    background-color: var(--color-card);
+    color: var(--color-card-text);
+    border-color: var(--color-card-edge);
+    box-shadow: 0 2px var(--color-card-edge);
+    letter-spacing: -0.035em;
     transition:
-      transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      translate 160ms ease-out,
+      scale 160ms ease-out,
       box-shadow 160ms ease-out,
       border-color 160ms ease-out;
+  }
+
+  .hand-card:enabled:hover {
+    translate: 0 -0.25rem;
+    border-color: var(--color-accent);
+  }
+
+  .hand-card[aria-pressed='true'] {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-on-accent);
+    --color-card-pip: var(--color-gold);
+    box-shadow:
+      0 3px var(--color-accent-hover),
+      0 6px 12px var(--color-accent-soft);
+    translate: 0 -0.5rem;
   }
 
   /* A round portrait of a seat buddy: the illustration fills it, the ring sets it off the felt. */
@@ -329,26 +366,6 @@
 }
 
 @layer components {
-  @keyframes shuffle {
-    0%,
-    100% {
-      transform: translateX(0) rotate(0);
-    }
-    25% {
-      transform: translateX(-14px) rotate(-8deg);
-    }
-    50% {
-      transform: translateY(-10px) rotate(4deg);
-    }
-    75% {
-      transform: translateX(14px) rotate(8deg);
-    }
-  }
-
-  .shuffle {
-    animation: shuffle 1.4s ease-in-out 3;
-  }
-
   @keyframes deal {
     0% {
       transform: translateY(-40px) rotate(-20deg);
@@ -474,11 +491,35 @@
   }
 
   .felt {
-    background-image: radial-gradient(
-      ellipse at 50% 38%,
-      rgba(255, 255, 255, 0.13),
-      transparent 70%
-    );
+    background:
+      url('./art/felt.svg') center / 44px,
+      radial-gradient(ellipse at 50% 38%, transparent 28%, rgb(0 26 36 / 40%)),
+      var(--color-felt);
+    border: 12px solid var(--color-felt-edge);
+    box-shadow:
+      inset 0 0 0 2px var(--color-gold),
+      inset 0 0 26px rgb(3 23 38 / 40%),
+      0 5px 0 var(--color-card-text),
+      0 13px 22px rgb(21 15 34 / 20%);
+  }
+
+  .felt::before {
+    content: '';
+    position: absolute;
+    inset: 5%;
+    border: 1px solid var(--color-felt-text);
+    border-radius: inherit;
+    opacity: 0.22;
+    pointer-events: none;
+  }
+
+  .compact-table::before {
+    inset: 6px;
+    border-radius: 0.9rem;
+  }
+
+  .compact-table .empty-card {
+    border-color: color-mix(in srgb, var(--color-felt-muted) 50%, transparent);
   }
 
   /* Three rings leave the button, then it rests: it asks for a click without nagging. */
@@ -561,7 +602,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .shuffle,
     .deal,
     .bounce,
     .stamp,

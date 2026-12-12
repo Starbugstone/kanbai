@@ -5,6 +5,7 @@ import { pointsLabel } from '../cards.js';
 import { renderMarkdown } from '../markdown.js';
 import { useRoom } from '../room.js';
 import { toast } from '../toasts.js';
+import PokerIcon from './PokerIcon.vue';
 
 const PRIORITY_PILLS: Record<string, string> = {
   critical: 'bg-danger-soft text-danger-text',
@@ -116,9 +117,9 @@ async function save() {
             :href="details.url"
             target="_blank"
             rel="noopener"
-            class="font-mono text-xs text-text-muted hover:text-accent-text hover:underline"
+            class="inline-flex items-center gap-1 font-mono text-xs text-text-muted hover:text-accent-text hover:underline"
           >
-            {{ details.ref }} ↗
+            {{ details.ref }} <PokerIcon name="external" :size="13" />
           </a>
           <h3 class="text-base leading-snug font-semibold">{{ details.title }}</h3>
         </div>

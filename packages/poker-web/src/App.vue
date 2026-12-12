@@ -5,6 +5,7 @@ import ArtImage from './components/ArtImage.vue';
 import CardHand from './components/CardHand.vue';
 import JoinScreen from './components/JoinScreen.vue';
 import PlayerAvatar from './components/PlayerAvatar.vue';
+import PokerIcon from './components/PokerIcon.vue';
 import PokerTable from './components/PokerTable.vue';
 import SidePanel from './components/SidePanel.vue';
 import { flyCard } from './effects.js';
@@ -50,7 +51,7 @@ function rename(event: Event) {
   <div v-else class="flex min-h-screen flex-col">
     <header class="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
       <p class="flex items-center gap-1.5 text-base font-semibold">
-        <ArtImage kind="misc" name="chip" :size="24" decorative />
+        <ArtImage kind="misc" name="chip" :size="30" decorative />
         KanbAI Poker
       </p>
       <p
@@ -75,20 +76,7 @@ function rename(event: Event) {
           :aria-pressed="!muted"
           @click="muted = !muted"
         >
-          <svg
-            viewBox="0 0 24 24"
-            class="h-[18px] w-[18px]"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" />
-            <path v-if="muted" d="M16 9.5l5 5m0-5l-5 5" />
-            <path v-else d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
-          </svg>
+          <PokerIcon :name="muted ? 'muted' : 'sound'" :size="19" />
         </button>
         <label
           v-if="me"

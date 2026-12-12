@@ -7,6 +7,7 @@ import { useRoom } from '../room.js';
 import { toast } from '../toasts.js';
 import ArtImage from './ArtImage.vue';
 import PlayerAvatar from './PlayerAvatar.vue';
+import PokerIcon from './PokerIcon.vue';
 
 const IssuePanel = defineAsyncComponent(() => import('./IssuePanel.vue'));
 
@@ -145,10 +146,10 @@ async function endSession() {
       <div class="flex items-center gap-2 rounded-control bg-surface-muted p-2">
         <button
           type="button"
-          class="cursor-pointer text-xs text-accent-text font-medium"
+          class="inline-flex items-center gap-1.5 cursor-pointer text-xs text-accent-text font-medium"
           @click="room.copyTeamLink()"
         >
-          Copy team link
+          <PokerIcon name="link" /> Copy team link
         </button>
         <button
           type="button"
@@ -215,7 +216,7 @@ async function endSession() {
             title="Read the backlog again"
             @click="loadBacklog"
           >
-            ↻
+            <PokerIcon name="refresh" />
           </button>
         </div>
         <label class="flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary">
@@ -254,7 +255,7 @@ async function endSession() {
               <span class="block truncate text-xs" :title="task.title">{{ task.title }}</span>
             </button>
             <span class="text-xs text-accent-text opacity-0 transition group-hover:opacity-100">
-              ▶
+              <PokerIcon name="play" :size="14" />
             </span>
           </li>
         </TransitionGroup>
@@ -305,7 +306,7 @@ async function endSession() {
               title="Take it out of the queue"
               @click.stop="room.host('POST', 'queue/remove', { ref: task.ref })"
             >
-              ✕
+              <PokerIcon name="remove" />
             </button>
           </li>
         </TransitionGroup>

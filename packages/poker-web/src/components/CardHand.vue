@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="border-t border-border bg-surface/90 px-3 pt-3 pb-4 backdrop-blur">
     <div
-      class="mx-auto flex max-w-4xl flex-wrap justify-center gap-1.5 sm:gap-2"
+      class="mx-auto flex max-w-4xl flex-wrap justify-center gap-x-1.5 gap-y-3 sm:gap-x-2"
       :class="{ 'max-sm:hidden': locked }"
     >
       <button
@@ -72,20 +72,15 @@ onBeforeUnmount(() => {
         :disabled="locked"
         :aria-pressed="card === selected"
         :aria-label="cardLabel(card)"
-        class="hand-card flex h-16 w-11 cursor-pointer items-center justify-center rounded-lg border-2 bg-card text-lg font-bold text-card-text shadow-sm enabled:hover:-translate-y-1.5 enabled:hover:shadow-md enabled:active:scale-95 disabled:cursor-not-allowed sm:h-20 sm:w-14 sm:text-xl"
-        :class="
-          card === selected
-            ? '-translate-y-3 border-accent shadow-lg ring-2 ring-accent/30'
-            : 'border-border-strong'
-        "
+        class="hand-card printed-card relative flex h-16 w-11 max-[368px]:w-[calc((100%_-_36px)/7)] max-[368px]:text-base cursor-pointer items-center justify-center rounded-lg border-2 text-lg font-bold enabled:active:scale-95 disabled:cursor-not-allowed sm:h-20 sm:w-14 sm:text-[22px]"
         @click="play(card)"
       >
         <CardFace :card="card" :size="30" />
       </button>
     </div>
-    <div class="mx-auto mt-2 flex max-w-4xl items-center justify-center gap-3">
+    <div class="mx-auto mt-3 flex max-w-4xl flex-wrap items-center justify-center gap-x-4 gap-y-1">
       <p class="text-xs text-text-muted">{{ hint }}</p>
-      <div class="flex gap-1" role="group" aria-label="Emotes">
+      <div class="flex gap-1 sm:gap-2" role="group" aria-label="Emotes">
         <button
           v-for="emote in EMOTES"
           :key="emote"
@@ -96,7 +91,7 @@ onBeforeUnmount(() => {
           :aria-label="artLabel('emotes', emote)"
           @click="emit('emote', emote)"
         >
-          <ArtImage kind="emotes" :name="emote" :size="28" decorative />
+          <ArtImage kind="emotes" :name="emote" :size="30" decorative />
         </button>
       </div>
     </div>

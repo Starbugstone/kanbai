@@ -26,7 +26,7 @@ const delay = computed(() => (props.flipped ? `${String(props.flipDelay)}ms` : '
   <div class="relative h-12 w-9 text-base [perspective:600px]">
     <div
       v-if="!voted && !turned"
-      class="absolute inset-0 rounded-md border-2 border-dashed border-text-muted/50"
+      class="absolute inset-0 empty-card rounded-md border-2 border-dashed border-text-muted/50"
     />
     <div
       v-else
@@ -41,7 +41,7 @@ const delay = computed(() => (props.flipped ? `${String(props.flipDelay)}ms` : '
       >
         <div class="card-back deal absolute inset-0 rounded-md border-2 border-card shadow-md" />
         <div
-          class="face absolute inset-0 flex items-center justify-center rounded-md border border-border bg-card font-bold text-card-text shadow-md"
+          class="face printed-card absolute inset-0 flex items-center justify-center rounded-md border border-border bg-card font-bold text-card-text shadow-md"
           :class="glow ? 'ring-3 ring-gold' : ''"
         >
           <CardFace v-if="card !== null" :card="card" :size="26" />

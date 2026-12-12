@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="heart-g0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fa7396"/><stop offset="1" stop-color="#e03c69"/></linearGradient></defs><path d="M32 57C9 41 5 28 7.5 20C10 10.5 22.5 7.5 32 19C41.5 7.5 54 10.5 56.5 20C59 28 55 41 32 57Z" fill="url(#heart-g0)"/><g transform="rotate(-38 19.5 20.5)"><ellipse cx="19.5" cy="20.5" rx="6.5" ry="3.4" fill="#fff" opacity="0.42"/></g><circle cx="13.6" cy="29.4" r="1.7" fill="#fff" opacity=".36"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="rotate(-9 32 32)">
+    <path d="M32 57C22 49 3 37 3 22C3 7 23 1 32 16C41 1 61 7 61 22C61 37 42 49 32 57Z" fill="#ff3970" stroke="#241e39" stroke-width="3.5"/>
+    <path d="M10 34Q39 49 59 19Q61 34 32 55Z" fill="#d51e52"/>
+    <path d="M12 23Q12 16 19 16" fill="none" stroke="#ffffff" stroke-width="5"/>
+    <g transform="translate(51 41) scale(0.9)">
+      <path d="M0-8Q1-1 7 0 1 1 0 8-1 1-7 0-1-1 0-8Z" fill="#ffbe34" stroke="#241e39" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

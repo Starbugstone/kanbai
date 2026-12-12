@@ -6,6 +6,7 @@ import { useRoom } from '../room.js';
 import { sounds } from '../sounds.js';
 import { toastError } from '../toasts.js';
 import PlayerAvatar from './PlayerAvatar.vue';
+import PokerIcon from './PokerIcon.vue';
 
 const room = useRoom();
 const name = ref(room.savedName);
@@ -14,9 +15,11 @@ const roomName = ref(
   `Refinement · ${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}`,
 );
 const expanded = ref(false);
-const portraits = computed(() =>
-  expanded.value ? AVATARS : AVATARS.filter((id, i) => i < 8 || id === avatar.value),
-);
+const portraits = computed(() => {
+  if (expanded.value) return AVATARS;
+  const first = AVATARS.slice(0, 8);
+  return first.includes(avatar.value) ? first : [...first.slice(0, -1), avatar.value];
+});
 const busy = ref(false);
 /** A player who asked for a seat before the room opened: they sit down as soon as it does. */
 const waiting = ref(false);
@@ -58,13 +61,25 @@ watch(open, (isOpen) => {
       class="pop-in w-full max-w-md rounded-dialog border border-border bg-surface p-6 shadow-popover"
       @submit.prevent="submit"
     >
-      <div class="flex h-16 items-end justify-center gap-1" aria-hidden="true">
+      <div class="relative mx-auto flex h-24 items-center justify-center" aria-hidden="true">
+        <svg class="absolute" width="216" height="90" viewBox="0 0 216 90" fill="var(--color-gold)">
+          <path
+            d="M28 0Q29 11 38 12Q29 13 28 24Q27 13 18 12Q27 11 28 0ZM191 56Q192 68 202 69Q192 70 191 82Q190 70 180 69Q190 68 191 56Z"
+          />
+          <path d="M15 54l5 7-5 7-5-7ZM187 10l5 7-5 7-5-7Z" fill="var(--color-card-pip)" />
+        </svg>
         <span
-          v-for="index in 3"
-          :key="index"
-          class="card-back h-14 w-10 rounded-md border-2 border-card shadow-md"
-          :class="open ? 'deal' : 'shuffle'"
-          :style="{ animationDelay: `${String(index * 120)}ms` }"
+          class="card-back absolute h-16 w-12 -translate-x-12 -rotate-25 rounded-lg border-[3px] border-card shadow-md"
+        />
+        <span
+          class="card-back absolute h-16 w-12 translate-x-12 rotate-25 rounded-lg border-[3px] border-card shadow-md"
+        />
+        <PlayerAvatar
+          :key="avatar"
+          :avatar="avatar"
+          :size="84"
+          class="pop-in relative"
+          decorative
         />
       </div>
 
@@ -75,10 +90,10 @@ watch(open, (isOpen) => {
         </p>
         <button
           type="button"
-          class="mt-2 w-full text-sm text-accent-text underline"
+          class="mt-2 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 text-sm font-medium text-accent-text hover:underline"
           @click="room.copyTeamLink()"
         >
-          Copy team link
+          <PokerIcon name="link" /> Copy team link
         </button>
         <label class="mt-5 block text-xs font-medium text-text-secondary" for="room-name">
           Session
@@ -133,7 +148,7 @@ watch(open, (isOpen) => {
         </p>
       </div>
       <div
-        class="mt-2 grid grid-cols-[repeat(auto-fit,minmax(40px,1fr))] justify-items-center gap-x-1 gap-y-2"
+        class="mt-3 grid grid-cols-4 justify-items-center gap-y-3 min-[450px]:grid-cols-8"
         role="group"
         aria-labelledby="buddy-label"
       >
@@ -155,10 +170,11 @@ watch(open, (isOpen) => {
 
       <button
         type="button"
-        class="mt-2 text-sm text-accent-text underline"
+        class="mt-3 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-accent-text hover:underline"
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
+        <PokerIcon name="chevron" :class="{ 'rotate-180': expanded }" />
         {{ expanded ? 'Show fewer portraits' : 'Show all portraits' }}
       </button>
 

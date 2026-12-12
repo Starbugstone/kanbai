@@ -6,11 +6,7 @@ import {
   type Throwable,
 } from '@kanbai/poker-server/protocol';
 
-/**
- * The room's illustrations: one SVG per id, in a folder per kind. Everything that shows one goes
- * through `artUrl` (the `ArtImage` component, or `effects.ts` for flying sprites), always as an
- * `<img>`, so the gradient ids inside one file never meet those of another.
- */
+/** One SVG per protocol or badge id, loaded by ArtImage and the flying sprites in effects.ts. */
 export interface ArtIds {
   avatars: Avatar;
   throwables: Throwable;
