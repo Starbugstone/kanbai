@@ -15,7 +15,8 @@ active sprint it offers to start one.
 ## How to get to it (user POV)
 
 - `Kanban` in the side navigation, or `/kanban`.
-- After starting a sprint, the app lands on the Kanban.
+- Confirming preview warnings can still take you to Kanban. Warnings returned by the start
+  itself keep you on the backlog.
 
 ## Driving it with verify-kanbai
 
@@ -26,16 +27,22 @@ Preconditions:
 
 - **Create a task in the sprint.** Run `vk journey --run <id> .agents/skills/verify-kanbai/journeys/kanban-move.js`.
   It clicks `kanban-new-task`; `new-task-sprint-note` names Sprint 2. It creates a bugfix of
-  2 SP on `github.com/acme/api`. `kanban-notice` reads `Task created in Sprint 2`, and the card
-  appears in the To do column (`kanban-column[data-status="todo"]`) with `card-not-planned`.
+  2 SP on `github.com/acme/api`. `kanban-notice` reads `Task created in Sprint 2: <ref>.` (gone
+  after 4 s), and the card appears in the To do column (`kanban-column[data-status="todo"]`)
+  with `card-not-planned`.
 - **Drag to In progress.** The journey drags the card onto
   `kanban-column[data-status="in-progress"]`; the card lands there and its `aria-busy` returns
   to `false`.
 - **Read it back.** After a reload the card is still In progress, and its task screen's
   `task-status` reads `In progress`.
 - **Take over.** On `e2e:ASSIGNED_SPRINT_SEED`, dragging `acme/api#3` (assigned to bob) to In
-  progress opens the dialog `Start acme/api#3`; `take-over-cancel` leaves it, `take-over-confirm`
-  assigns alice. See `e2e/tests/screens.spec.ts`.
+  progress opens the dialog `Start acme/api#3`; `take-over-cancel` leaves it, `take-over-keep`
+  starts it and keeps bob, `take-over-confirm` (`Take over and start`) assigns alice. See
+  `e2e/tests/screens.spec.ts`.
+
+- **Abandon a sprint task.** On fresh `basic`, open `/tasks/acme/api%233`, abandon it with a
+  reason, then return to `/kanban`. The card appears in Done with an Abandoned badge and
+  dragging disabled. Its points count toward the total only. Progress stays at 0 of 12.
 
 ## Gotchas
 
@@ -43,4 +50,5 @@ Preconditions:
   still running before that.
 - A Done card is closed and has `draggable="false"`. Reopen it from its task screen.
 - Playwright `dragTo` works on the columns; coordinates are not needed.
-- The progress bar's `title` (`kanban-progress`) holds the exact `done / total points` text.
+- The progress bar's `title` (`kanban-progress`) reads `<done> / <total> points done`, such as
+  `0 / 12 points done` on `basic`. It counts only the cards the current filters show.

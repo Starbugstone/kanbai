@@ -10,6 +10,10 @@ export default async function ({ page, expect, step }) {
   await page.getByTestId('plan-sprint').click();
   await expect(page).toHaveURL(/\/backlog\?plan=1$/);
   await expect(row(4).getByTestId('row-select')).toBeDisabled();
+  await row(2).getByTestId('row-menu').click();
+  await expect(page.getByTestId('sprint-menu')).toContainText('Add to the next sprint');
+  await step('planning-menu');
+  await page.keyboard.press('Escape');
   await row(2).getByTestId('row-select').check();
   const panel = page.getByTestId('selection-panel');
   await expect(panel.getByTestId('selected-task')).toHaveCount(1);
