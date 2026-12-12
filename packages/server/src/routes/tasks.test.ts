@@ -85,10 +85,13 @@ describe('GET /api/tasks/:host/:path/:number', () => {
     });
     const task = client.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'];
     const param = { host: HOST, path: REPO_PATH, number: '2' };
-    const read = await task.$get({ param });
+    const read = await task.$get({ param, query: { includeTypes: 'true' } });
     expect(read.status).toBe(200);
     if (read.status === 200) {
-      expect((await read.json()).task.title).toBe('Add the export');
+      expect(await read.json()).toMatchObject({
+        task: { title: 'Add the export' },
+        types: expect.arrayContaining(['feature-development']),
+      });
     }
     const started = await task.start.$post({ param, json: { takeOver: true } });
     expect(started.status).toBe(200);

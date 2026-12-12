@@ -25,18 +25,7 @@ const taskDetailSchema = taskSchema.extend({
 
 const backlogSchema = z.object({ items: z.array(taskSchema) });
 const taskBodySchema = z.object({ task: taskSchema });
-const taskDetailBodySchema = z.object({ task: taskDetailSchema });
-const reposSchema = z.object({
-  repos: z.array(
-    z.object({
-      repo: z.object({ host: z.string(), path: z.string() }),
-      rules: z.object({
-        status: z.string(),
-        rules: z.object({ types: z.record(z.string(), z.unknown()) }).optional(),
-      }),
-    }),
-  ),
-});
+const taskDetailBodySchema = z.object({ task: taskDetailSchema, types: z.array(z.string()) });
 const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
 export class KanbaiError extends Error {
@@ -87,6 +76,7 @@ export function createKanbaiClient(options: KanbaiClientOptions): KanbaiClient {
     let response: Response;
     try {
       response = await fetchFn(`${baseUrl}${path}`, {
+        ...(init.method === undefined ? { signal: AbortSignal.timeout(30_000) } : {}),
         ...init,
         headers: { accept: 'application/json', origin: baseUrl, ...init.headers },
       });
@@ -120,26 +110,13 @@ export function createKanbaiClient(options: KanbaiClientOptions): KanbaiClient {
     });
   }
 
-  async function repoTypes(task: TaskSummary): Promise<string[]> {
-    const { repos } = reposSchema.parse(await call('/api/repos'));
-    const repo = repos.find(
-      (entry) =>
-        entry.repo.host.toLowerCase() === task.host.toLowerCase() &&
-        entry.repo.path.toLowerCase() === task.path.toLowerCase(),
-    );
-    return Object.keys(repo?.rules.rules?.types ?? {});
-  }
-
   return {
     async listTasks() {
       const body = backlogSchema.parse(await call('/api/backlog'));
       return body.items.map(toSummary);
     },
     async getTaskDetails(task) {
-      const [body, types] = await Promise.all([
-        call(taskPath(task)).then((answer) => taskDetailBodySchema.parse(answer)),
-        repoTypes(task),
-      ]);
+      const body = taskDetailBodySchema.parse(await call(taskPath(task, '?includeTypes=true')));
       return {
         ...toSummary(body.task),
         status: body.task.status,
@@ -147,7 +124,7 @@ export function createKanbaiClient(options: KanbaiClientOptions): KanbaiClient {
         description: body.task.description,
         definitionOfDone: body.task.definitionOfDone.text,
         uploadsUrl: body.task.uploadsUrl,
-        types,
+        types: body.types,
       };
     },
     async setStoryPoints(task, points) {

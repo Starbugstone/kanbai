@@ -142,6 +142,8 @@ export interface RoomSnapshot {
   readonly players: readonly PlayerView[];
   /** Newest first. */
   readonly decisions: readonly Decision[];
+  readonly decisionCount: number;
+  readonly queueVersion: number;
   /** When the facilitator's timer reveals the cards, null without a timer. */
   readonly timerEndsAt: string | null;
 }
@@ -180,8 +182,13 @@ export interface DetailsState {
   readonly error: string | null;
 }
 
+export interface Lobby {
+  readonly open: boolean;
+  readonly name: string | null;
+  readonly playerCount: number;
+}
+
 export interface JoinResponse {
-  readonly token: string;
   readonly playerId: string;
 }
 

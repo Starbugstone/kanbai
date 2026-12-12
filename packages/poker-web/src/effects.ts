@@ -39,16 +39,19 @@ export function confetti(): void {
   });
   const started = performance.now();
 
+  let previous = started;
   const frame = (now: number) => {
+    const dt = Math.max(0, Math.min(3, (now - previous) * 0.06));
+    previous = now;
     const elapsed = now - started;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.globalAlpha = Math.min(1, Math.max(0, (CONFETTI_MS - elapsed) / 500));
     for (const piece of pieces) {
-      piece.vy += 0.32;
-      piece.vx *= 0.985;
-      piece.x += piece.vx;
-      piece.y += piece.vy;
-      piece.spin += 0.2;
+      piece.vy += 0.32 * dt;
+      piece.vx *= 0.985 ** dt;
+      piece.x += piece.vx * dt;
+      piece.y += piece.vy * dt;
+      piece.spin += 0.2 * dt;
       context.save();
       context.translate(piece.x, piece.y);
       context.rotate(piece.spin);
@@ -300,6 +303,7 @@ export function flyCard(from: Element | null, to: Element | null): void {
   const start = from.getBoundingClientRect();
   const end = center(to);
   const ghost = from.cloneNode(true) as HTMLElement;
+  ghost.inert = true;
   ghost.removeAttribute('aria-pressed');
   ghost.removeAttribute('data-card');
   ghost.setAttribute('aria-hidden', 'true');

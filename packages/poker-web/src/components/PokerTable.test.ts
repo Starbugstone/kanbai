@@ -26,6 +26,8 @@ const ROOM: RoomSnapshot = {
   queue: [],
   players: [player('p-ada', 'Ada'), player('p-bob', 'Bob')],
   decisions: [],
+  queueVersion: 0,
+  decisionCount: 0,
   timerEndsAt: null,
 };
 
@@ -49,7 +51,7 @@ function mountTable(options: {
     attachTo: document.body,
     global: { plugins: [{ install: (app) => provideRoom(app, room) }] },
   });
-  return { table, host, react };
+  return { table, host, react, room };
 }
 
 beforeEach(() => {
@@ -80,7 +82,9 @@ describe('PokerTable seat menu', () => {
     await table.get('[data-remove-player]').trigger('click');
     await flushPromises();
 
-    expect(confirm).toHaveBeenCalledWith('Remove Bob from the table? They can sit down again.');
+    expect(confirm).toHaveBeenCalledWith(
+      'Remove Bob from the table? This replaces the team link for future joins.',
+    );
     expect(host).toHaveBeenCalledWith('POST', 'kick', { playerId: 'p-bob' });
   });
 
@@ -138,4 +142,25 @@ describe('PokerTable timer', () => {
 
     expect(table.find('[role="timer"]').exists()).toBe(false);
   });
+});
+
+it('finishes revealing after another player changes their name during countdown', async () => {
+  vi.useFakeTimers();
+  const { table, room } = mountTable({ isHost: true, playerId: 'p-ada' });
+  try {
+    room.snapshot.value = { ...ROOM, phase: 'revealed' };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(table.find('.count').exists()).toBe(true);
+    room.snapshot.value = {
+      ...ROOM,
+      phase: 'revealed',
+      players: [player('p-ada', 'Ada'), player('p-bob', 'Robert')],
+    };
+    await vi.advanceTimersByTimeAsync(800);
+    expect(table.text()).toContain('Revote');
+    expect(table.find('.count').exists()).toBe(false);
+  } finally {
+    table.unmount();
+    vi.useRealTimers();
+  }
 });

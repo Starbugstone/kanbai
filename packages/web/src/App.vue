@@ -123,7 +123,7 @@ onMounted(() => {
                 :to="item.to"
                 :data-testid="`nav-${item.key}`"
                 :aria-current="section === item.key ? 'page' : undefined"
-                class="flex items-center gap-2.5 rounded-control px-2.5 py-1.75 text-[13px] text-text-secondary no-underline hover:bg-surface-hover hover:text-text aria-[current=page]:bg-accent-soft aria-[current=page]:font-semibold aria-[current=page]:text-accent-text"
+                class="flex w-full cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-1.75 text-[13px] text-text-secondary no-underline hover:bg-surface-hover hover:text-text aria-[current=page]:bg-accent-soft aria-[current=page]:font-semibold aria-[current=page]:text-accent-text"
               >
                 <AppIcon :name="item.icon" />
                 {{ item.label }}
@@ -137,17 +137,17 @@ onMounted(() => {
           >
             Ceremonies
           </p>
-          <a
-            :href="pokerUrl"
-            target="kanbai-poker"
-            rel="noopener"
-            data-testid="nav-poker"
-            class="flex items-center gap-2.5 rounded-control px-2.5 py-1.75 text-[13px] text-text-secondary no-underline hover:bg-surface-hover hover:text-text"
-          >
-            <AppIcon name="meeting" />
-            Scrum poker
-            <AppIcon name="external" :size="12" class="ml-auto text-text-muted" />
-          </a>
+          <form action="/api/poker/launch" method="post" target="_blank" rel="noopener">
+            <button
+              type="submit"
+              data-testid="nav-poker"
+              class="flex w-full cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-1.75 text-[13px] text-text-secondary no-underline hover:bg-surface-hover hover:text-text"
+            >
+              <AppIcon name="meeting" />
+              Scrum poker
+              <AppIcon name="external" :size="12" class="ml-auto text-text-muted" />
+            </button>
+          </form>
         </div>
       </nav>
     </aside>

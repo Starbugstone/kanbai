@@ -24,6 +24,7 @@ export interface ServeOptions {
   readonly open: boolean;
   /** Link to the scrum poker room, shown in the web app's navigation. */
   readonly pokerUrl?: string;
+  readonly pokerKey?: string;
 }
 
 /**
@@ -62,6 +63,7 @@ export async function serve(
       services,
       port: options.port,
       staticDir: webDir,
+      ...(options.pokerKey ? { pokerKey: options.pokerKey } : {}),
       ...(options.pokerUrl === undefined ? {} : { pokerUrl: options.pokerUrl }),
     });
   } catch (error) {

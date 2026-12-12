@@ -13,12 +13,16 @@ const avatar = ref(avatarOrRandom(room.savedAvatar));
 const roomName = ref(
   `Refinement · ${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}`,
 );
+const expanded = ref(false);
+const portraits = computed(() =>
+  expanded.value ? AVATARS : AVATARS.filter((id, i) => i < 8 || id === avatar.value),
+);
 const busy = ref(false);
 /** A player who asked for a seat before the room opened: they sit down as soon as it does. */
 const waiting = ref(false);
 
-const open = computed(() => room.snapshot.value?.open === true);
-const players = computed(() => room.snapshot.value?.players.length ?? 0);
+const open = computed(() => room.lobby.value?.open === true);
+const players = computed(() => room.lobby.value?.playerCount ?? 0);
 const opening = computed(() => !open.value && room.isHost.value);
 const ready = computed(() => name.value.trim() !== '' && !busy.value);
 
@@ -69,6 +73,13 @@ watch(open, (isOpen) => {
         <p class="mt-1 text-center text-text-secondary">
           Name the session. Your team waits in the lobby until you open it.
         </p>
+        <button
+          type="button"
+          class="mt-2 w-full text-sm text-accent-text underline"
+          @click="room.copyTeamLink()"
+        >
+          Copy team link
+        </button>
         <label class="mt-5 block text-xs font-medium text-text-secondary" for="room-name">
           Session
         </label>
@@ -81,7 +92,7 @@ watch(open, (isOpen) => {
       </template>
       <template v-else-if="open">
         <p class="mt-4 text-center text-xs font-medium tracking-wide text-accent-text uppercase">
-          {{ room.snapshot.value?.name }}
+          {{ room.lobby.value?.name }}
         </p>
         <h1 class="mt-1 text-center text-xl font-semibold">Pull up a chair</h1>
         <p class="mt-1 text-center text-text-secondary">
@@ -122,12 +133,12 @@ watch(open, (isOpen) => {
         </p>
       </div>
       <div
-        class="mt-2 grid grid-cols-8 justify-items-center gap-x-1 gap-y-2"
+        class="mt-2 grid grid-cols-[repeat(auto-fit,minmax(40px,1fr))] justify-items-center gap-x-1 gap-y-2"
         role="group"
         aria-labelledby="buddy-label"
       >
         <button
-          v-for="option in AVATARS"
+          v-for="option in portraits"
           :key="option"
           type="button"
           :disabled="waiting"
@@ -141,6 +152,15 @@ watch(open, (isOpen) => {
           <PlayerAvatar :avatar="option" :size="40" :mine="option === avatar" decorative />
         </button>
       </div>
+
+      <button
+        type="button"
+        class="mt-2 text-sm text-accent-text underline"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? 'Show fewer portraits' : 'Show all portraits' }}
+      </button>
 
       <button
         type="submit"

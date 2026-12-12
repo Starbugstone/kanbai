@@ -72,10 +72,20 @@ describe('GET /api/health', () => {
     });
   });
 
-  it('gives the scrum poker link it was started with', async () => {
-    const { app } = appWith(await fakeServices(), { pokerUrl: 'http://localhost:4343/#host=key' });
+  it('keeps the facilitator secret out of health and issues distinct tickets only on local POST', async () => {
+    const { app } = appWith(await fakeServices(), {
+      pokerUrl: 'http://localhost:4343/#host=key',
+      pokerKey: 'test',
+    });
     const response = await app.request(`${BASE}/api/health`);
-    expect(await response.json()).toMatchObject({ pokerUrl: 'http://localhost:4343/#host=key' });
+    expect(await response.json()).toMatchObject({ pokerUrl: 'http://localhost:4343' });
+    const launch = post('/api/poker/launch');
+    const first = await app.request(launch.url, launch.init);
+    const second = await app.request(launch.url, launch.init);
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toMatch(/^http:\/\/localhost:4343\/#launch=/);
+    expect(first.headers.get('location')).not.toBe(second.headers.get('location'));
+    expect((await app.request(launch.url, { method: 'POST' })).status).toBe(403);
   });
 
   it('answers on localhost too', async () => {

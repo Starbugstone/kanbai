@@ -60,7 +60,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="border-t border-border bg-surface/90 px-3 pt-3 pb-4 backdrop-blur">
-    <div class="mx-auto flex max-w-4xl flex-wrap justify-center gap-1.5 sm:gap-2">
+    <div
+      class="mx-auto flex max-w-4xl flex-wrap justify-center gap-1.5 sm:gap-2"
+      :class="{ 'max-sm:hidden': locked }"
+    >
       <button
         v-for="card in DECK"
         :key="card"
