@@ -48,7 +48,7 @@ function onDragStart(event: DragEvent): void {
 
 /** A click on the card opens the task, unless it lands on a control. */
 function onCardClick(event: MouseEvent): void {
-  const target = event.target as Element | null;
+  const target = event.target instanceof Element ? event.target : null;
   if (target?.closest('a, button, input, select, textarea, label') != null) return;
   void router.push(taskRoute(props.item.ref));
 }

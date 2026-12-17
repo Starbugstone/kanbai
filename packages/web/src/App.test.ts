@@ -6,7 +6,7 @@ import App from './App.vue';
 import { createAppRouter, routes } from './router.js';
 import { fakeApi, meBody, type FakeRoutes } from './testing/fake-api.js';
 
-const health = () => Response.json({ ok: true, name: 'KanbAI', mode: 'fake' });
+const health = () => Response.json({ ok: true, name: 'KanbAI', mode: 'fake', pokerUrl: null });
 
 async function mountShell(path: string, apiRoutes: FakeRoutes = {}) {
   const api = fakeApi({
@@ -46,6 +46,30 @@ describe('App shell', () => {
     expect(wrapper.get('[data-testid="nav-backlog"]').attributes('aria-current')).toBeUndefined();
     expect(wrapper.get('[data-testid="screen-title"]').text()).toBe('Sprint report');
     expect(wrapper.find('[data-testid="view-sprint-report"]').exists()).toBe(true);
+  });
+
+  it('links the scrum poker room when KanbAI was started with one', async () => {
+    const { wrapper } = await mountShell('/backlog', {
+      'GET /api/health': () =>
+        Response.json({ ok: true, name: 'KanbAI', mode: 'real', pokerUrl: 'http://poker' }),
+    });
+
+    const link = wrapper.get('[data-testid="nav-poker"]');
+    expect(link.text()).toBe('Scrum poker (new tab)');
+    expect(link.get('.sr-only').text()).toBe('(new tab)');
+    const form = link.element.closest('form');
+    expect(form?.getAttribute('action')).toBe('/api/poker/launch');
+    expect(form?.getAttribute('method')).toBe('post');
+    expect(form?.getAttribute('target')).toBe('_blank');
+  });
+
+  it('shows no Ceremonies section when KanbAI has no scrum poker room', async () => {
+    const { wrapper, api } = await mountShell('/backlog');
+
+    expect(api.requests).toContain('GET /api/health');
+    expect(wrapper.find('[data-testid="fake-forge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="nav-poker"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Ceremonies');
   });
 
   it('highlights the section the sprint closing was opened from', async () => {

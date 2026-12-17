@@ -289,8 +289,10 @@ async function errorDetail(response: Response): Promise<string> {
     return '';
   }
   try {
-    const body = JSON.parse(text) as { message?: unknown; error?: unknown };
-    const value = body.message ?? body.error;
+    const body: unknown = JSON.parse(text);
+    if (typeof body !== 'object' || body === null) return '';
+    const value =
+      ('message' in body ? body.message : undefined) ?? ('error' in body ? body.error : undefined);
     if (value === undefined) return '';
     return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, 300);
   } catch {

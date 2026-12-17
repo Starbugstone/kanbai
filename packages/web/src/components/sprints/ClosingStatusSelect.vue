@@ -81,8 +81,10 @@ watch(
 );
 
 function onChange(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  const next = select.value as TaskStatus;
+  const select = event.target;
+  if (!(select instanceof HTMLSelectElement)) return;
+  const next = STATUSES.find((candidate) => candidate === select.value);
+  if (next === undefined) return;
   if (next === 'abandoned') {
     // Shown as it was until the reason is given.
     select.value = status.value.value;

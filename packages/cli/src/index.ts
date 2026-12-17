@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { z } from 'zod';
 
 /** Version of the `kanbai` package, read from its package.json (one level above src/ and dist/). */
 export function readVersion(): string {
-  const manifest = JSON.parse(
+  const manifest: unknown = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-  ) as {
-    version: string;
-  };
-  return manifest.version;
+  );
+  return z.object({ version: z.string() }).parse(manifest).version;
 }
 
 export { readAgentGuide } from './agent-guide.js';
@@ -19,6 +18,12 @@ export type {
   BacklogOutput,
   CliErrorOutput,
   HelpOutput,
+  PokerJoinOutput,
+  PokerLeaveOutput,
+  PokerSeatView,
+  PokerStateOutput,
+  PokerTaskOutput,
+  PokerVoteOutput,
   RepoAddOutput,
   RepoListOutput,
   RepoRemoveOutput,

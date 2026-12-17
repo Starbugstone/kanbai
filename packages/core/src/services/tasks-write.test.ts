@@ -652,8 +652,7 @@ describe('label setters', () => {
 
   it('setPriority refuses an unknown priority', async () => {
     const { service } = setup();
-    // A value from the CLI or the API, not checked by the type system.
-    const result = await service.setPriority(ISSUE_1, 'urgent' as never);
+    const result = await service.setPriority(ISSUE_1, 'urgent');
     expect(result).toMatchObject({ ok: false, code: 'invalid-priority' });
   });
 });

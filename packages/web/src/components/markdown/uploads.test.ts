@@ -33,7 +33,7 @@ describe('upload text edits', () => {
 
   it('takes the files of a paste unless it is copied text with its picture', () => {
     const file = new File(['png'], 'image.png');
-    const clipboard = (types: string[]) => ({ types, files: [file] }) as unknown as DataTransfer;
+    const clipboard = (types: string[]) => ({ types, files: [file] });
     expect(pastedFiles(clipboard(['Files']))).toEqual([file]);
     // "Copy image" in a browser: the image and its HTML, no plain text.
     expect(pastedFiles(clipboard(['text/html', 'Files']))).toEqual([file]);

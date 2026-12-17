@@ -209,37 +209,37 @@ const statusEventSchema = z.strictObject({
 });
 
 const issueSchema = z.strictObject({
-  number: z.int().positive().optional(),
+  number: z.int().positive().exactOptional(),
   title: z.string(),
-  body: z.string().optional(),
-  state: z.enum(['open', 'closed']).optional(),
-  labels: z.array(z.string().min(1)).optional(),
-  assignees: z.array(login).optional(),
-  author: login.optional(),
-  milestone: z.string().min(1).optional(),
-  createdAt: timestamp.optional(),
-  updatedAt: timestamp.optional(),
+  body: z.string().exactOptional(),
+  state: z.enum(['open', 'closed']).exactOptional(),
+  labels: z.array(z.string().min(1)).exactOptional(),
+  assignees: z.array(login).exactOptional(),
+  author: login.exactOptional(),
+  milestone: z.string().min(1).exactOptional(),
+  createdAt: timestamp.exactOptional(),
+  updatedAt: timestamp.exactOptional(),
   comments: z
     .array(
       z.strictObject({
-        id: z.string().min(1).optional(),
+        id: z.string().min(1).exactOptional(),
         author: login,
         body: z.string(),
-        createdAt: timestamp.optional(),
-        updatedAt: timestamp.optional(),
+        createdAt: timestamp.exactOptional(),
+        updatedAt: timestamp.exactOptional(),
       }),
     )
-    .optional(),
-  labelEvents: z.array(labelEventSchema).optional(),
-  stateEvents: z.array(stateEventSchema).optional(),
-  status: z.string().min(1).optional(),
-  statusEvents: z.array(statusEventSchema).optional(),
+    .exactOptional(),
+  labelEvents: z.array(labelEventSchema).exactOptional(),
+  stateEvents: z.array(stateEventSchema).exactOptional(),
+  status: z.string().min(1).exactOptional(),
+  statusEvents: z.array(statusEventSchema).exactOptional(),
 });
 
 const repoSchema = z.strictObject({
   path: z.string().min(1),
-  defaultBranch: z.string().min(1).optional(),
-  files: z.record(z.string(), z.string()).optional(),
+  defaultBranch: z.string().min(1).exactOptional(),
+  files: z.record(z.string(), z.string()).exactOptional(),
   labels: z
     .array(
       z.strictObject({
@@ -247,59 +247,59 @@ const repoSchema = z.strictObject({
         color: z
           .string()
           .regex(/^#[0-9a-fA-F]{6}$/, 'expected #rrggbb')
-          .optional(),
-        description: z.string().optional(),
+          .exactOptional(),
+        description: z.string().exactOptional(),
       }),
     )
-    .optional(),
+    .exactOptional(),
   milestones: z
     .array(
       z.strictObject({
         title: z.string().min(1),
-        state: z.enum(['open', 'closed']).optional(),
-        description: z.string().optional(),
-        startDate: date.optional(),
-        dueDate: date.optional(),
+        state: z.enum(['open', 'closed']).exactOptional(),
+        description: z.string().exactOptional(),
+        startDate: date.exactOptional(),
+        dueDate: date.exactOptional(),
       }),
     )
-    .optional(),
-  issues: z.array(issueSchema).optional(),
+    .exactOptional(),
+  issues: z.array(issueSchema).exactOptional(),
   pullRequests: z
     .array(
       z.strictObject({
-        number: z.int().positive().optional(),
-        state: z.enum(['open', 'closed', 'merged']).optional(),
-        milestone: z.string().min(1).optional(),
-        closes: z.array(z.int().positive()).optional(),
-        mentions: z.array(z.int().positive()).optional(),
-        title: z.string().optional(),
-        author: login.optional(),
-        draft: z.boolean().optional(),
-        createdAt: timestamp.optional(),
-        updatedAt: timestamp.optional(),
-        approvedBy: z.array(login).optional(),
-        approved: z.boolean().optional(),
+        number: z.int().positive().exactOptional(),
+        state: z.enum(['open', 'closed', 'merged']).exactOptional(),
+        milestone: z.string().min(1).exactOptional(),
+        closes: z.array(z.int().positive()).exactOptional(),
+        mentions: z.array(z.int().positive()).exactOptional(),
+        title: z.string().exactOptional(),
+        author: login.exactOptional(),
+        draft: z.boolean().exactOptional(),
+        createdAt: timestamp.exactOptional(),
+        updatedAt: timestamp.exactOptional(),
+        approvedBy: z.array(login).exactOptional(),
+        approved: z.boolean().exactOptional(),
       }),
     )
-    .optional(),
+    .exactOptional(),
   statuses: z
     .array(
       z.strictObject({
-        id: z.string().min(1).optional(),
+        id: z.string().min(1).exactOptional(),
         name: z.string().min(1),
         category: z.enum(NATIVE_STATUS_CATEGORIES),
       }),
     )
-    .optional(),
+    .exactOptional(),
 });
 
 /** Schema of `FakeForgeSeed`. Strict: unknown keys are errors, so typos are caught. */
 export const fakeForgeSeedSchema = z.strictObject({
-  forge: z.enum(FORGE_KINDS).optional(),
-  host: z.string().min(1).optional(),
-  currentUser: userSchema.optional(),
-  users: z.array(userSchema).optional(),
-  repos: z.array(repoSchema).optional(),
+  forge: z.enum(FORGE_KINDS).exactOptional(),
+  host: z.string().min(1).exactOptional(),
+  currentUser: userSchema.exactOptional(),
+  users: z.array(userSchema).exactOptional(),
+  repos: z.array(repoSchema).exactOptional(),
 });
 
 /** A seed checked by `fakeForgeSeedSchema`. */
@@ -331,6 +331,5 @@ export async function loadFakeForgeSeed(filePath: string): Promise<FakeForgeSeed
   } catch (error) {
     throw new Error(`The fake forge seed ${filePath} is not valid JSON.`, { cause: error });
   }
-  // JSON never holds `undefined`, so the parsed seed fits the exact optional properties.
-  return parseFakeForgeSeed(json, `seed ${filePath}`) as FakeForgeSeed;
+  return parseFakeForgeSeed(json, `seed ${filePath}`);
 }

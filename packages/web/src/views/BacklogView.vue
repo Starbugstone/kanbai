@@ -174,7 +174,7 @@ const names = computed(() => repoNames(repos.value));
 const groups = computed(() => backlogFilterGroups(repos.value, knownAssignees.value));
 
 const backlogQuery = computed(() => ({
-  ...(filtersToQuery(filters.value) as Record<string, string[]>),
+  ...filtersToQuery(filters.value),
   ...(sort.value === DEFAULT_SORT ? {} : { sort: sort.value }),
 }));
 watch(() => JSON.stringify(backlogQuery.value), loadBacklog);

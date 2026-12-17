@@ -128,8 +128,30 @@ Later examples show `{ "task": { … }, "warnings": [] }` for that body.
 ### `GET /api/health`
 
 ```json
-{ "ok": true, "name": "KanbAI", "mode": "real" }
+{ "ok": true, "name": "KanbAI", "mode": "real", "pokerUrl": null }
 ```
+
+`pokerUrl` is the origin of the scrum poker room, or `null` when the server has none. `kanbai serve`
+has one only with both `KANBAI_POKER_URL` (an HTTP(S) URL without credentials) and a non-blank
+`POKER_HOST_KEY` (`poker: { url, key }` of `createApp`). Health never carries the key.
+
+Without a room, both poker routes below answer 404 `poker-not-configured`.
+
+### `POST /api/poker/launch`
+
+The local sidebar submits a form with no fields. The server answers 303 to
+`<room origin>/#launch=<ticket>`: a single-use facilitator ticket valid for 60 seconds,
+`<stamp>.<nonce>.<signature>`, the signature being the HMAC-SHA256 (base64url) of
+`<stamp>.<nonce>` with the key. `Cache-Control: no-store`. Keep redirect locations out of
+diagnostics.
+
+### `POST /api/poker/invite`
+
+For `kanbai poker join --local`, from this machine (local `Origin` required, like every write).
+Answers `{ "pokerUrl": "http://localhost:4343", "ticket": "…" }`: a single-use invitation ticket
+valid for 60 seconds, signed with `POKER_HOST_KEY` over a distinct `invite.` prefix, so the room
+trades it for the team invitation (`POST /api/invite` of the room) and never for the facilitator.
+404 `poker-not-configured` without a room. Never log the ticket.
 
 ### `GET /api/me`
 
@@ -239,6 +261,12 @@ repository there before it starts its forge reads.
 `{ "name": null }` or a blank name removes it → 200 `{ "repo": { … }, "name": "Billing" }`. Screens
 show it instead of `host/path`. `GET /api/repos` gives each repository its `name` (null when
 none). Refusal: 409 `not-followed`.
+
+### `GET /api/repos/:host/:path/users`
+
+`{ "users": [{ "login": "alice", "name": "Alice", "avatarUrl": "https://…" }] }`: the users the forge
+lets assign to the repository's issues, as `GET /api/tasks/:host/:path/:number/assignees` gives
+them, for the New task dialog. Refusal: 409 `not-followed`.
 
 ### `POST /api/repos/:host/:path/uploads`
 
@@ -404,6 +432,8 @@ becomes a `repo-not-found` or `unreachable` warning, never an error. Refusal: 40
 ### `GET /api/tasks/:host/:path/:number`
 
 `GET /api/tasks/github.com/acme/api/12` → `{ "task": { … }, "warnings": [] }`, open or closed.
+Add `?includeTypes=true` to include `types`, the type keys from this repository's rules.
+
 Like the backlog, the read syncs the `ready` label and moves `status:in-progress` to the native
 status, with the same warnings.
 

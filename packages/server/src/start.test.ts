@@ -41,7 +41,7 @@ describe('startServer', () => {
 
     const ok = await get(server.port, '/api/health', `localhost:${String(server.port)}`);
     expect(ok.status).toBe(200);
-    expect(JSON.parse(ok.body)).toEqual({ ok: true, name: 'KanbAI', mode: 'fake' });
+    expect(JSON.parse(ok.body)).toEqual({ ok: true, name: 'KanbAI', mode: 'fake', pokerUrl: null });
 
     const rebound = await get(server.port, '/api/health', `evil.example:${String(server.port)}`);
     expect(rebound.status).toBe(403);

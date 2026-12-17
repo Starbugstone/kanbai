@@ -83,8 +83,10 @@ const groups = computed(() => [
 
 function set(key: ReportFilterKey, value: string): void {
   const next: ReportFilters = { ...model.value };
+  const status = REPORT_STATUSES.find((candidate) => candidate === value);
   if (value === ALL) delete next[key];
-  else (next as Record<ReportFilterKey, string>)[key] = value;
+  else if (key !== 'status') next[key] = value;
+  else if (status !== undefined) next.status = status;
   model.value = next;
 }
 </script>

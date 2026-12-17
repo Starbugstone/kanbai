@@ -103,10 +103,10 @@ const groups = computed(() =>
 /** The path of a repository, with its host when two share it, like the report table. */
 const repoName = computed(() => {
   const name = repoNamer(
-    groups.value.map((group) => ({ ref: { repo: group.repo as Repo, number: 0 } })),
+    groups.value.map((group) => ({ ref: { repo: group.repo } })),
     nameOf,
   );
-  return (repo: Repo) => name({ ref: { repo, number: 0 } });
+  return (repo: Repo) => name({ ref: { repo } });
 });
 
 const totals = computed(() => ({

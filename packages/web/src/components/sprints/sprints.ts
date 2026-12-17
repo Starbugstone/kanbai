@@ -102,14 +102,16 @@ export function rowKey(row: Pick<ReportRow, 'ref'>): string {
   return `${row.ref.repo.host}/${rowRef(row)}`;
 }
 
+type RepoRow = { readonly ref: { readonly repo: Pick<RepoRef, 'host' | 'path'> } };
+
 /**
  * How the rows name their repository: its display name (`nameOf`), else the path, or
  * `host/path` for a path that two repositories of the rows share.
  */
 export function repoNamer(
-  rows: readonly Pick<ReportRow, 'ref'>[],
+  rows: readonly RepoRow[],
   nameOf: (repo: Pick<RepoRef, 'host' | 'path'>) => string | null = () => null,
-): (row: Pick<ReportRow, 'ref'>) => string {
+): (row: RepoRow) => string {
   const hosts = new Map<string, Set<string>>();
   for (const { ref } of rows) {
     const set = hosts.get(ref.repo.path) ?? new Set<string>();
@@ -169,10 +171,8 @@ export function reportFiltersFromQuery(query: LocationQuery): ReportFilters {
   if (type !== undefined) filters.type = type;
   const assignee = single(query['assignee']);
   if (assignee !== undefined) filters.assignee = assignee;
-  const status = single(query['status']);
-  if (status !== undefined && (REPORT_STATUSES as readonly string[]).includes(status)) {
-    filters.status = status as TaskStatus;
-  }
+  const status = REPORT_STATUSES.find((candidate) => candidate === single(query['status']));
+  if (status !== undefined) filters.status = status;
   return filters;
 }
 

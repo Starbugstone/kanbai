@@ -22,14 +22,16 @@ export interface CliRuntime {
   readonly serverServices?: () => Promise<Services>;
   /** `kanbai serve`: web app directory, browser, started server. */
   readonly serve?: ServeRuntime;
+  /** `kanbai poker …`: how the poker room is reached. Default: the global `fetch`. */
+  readonly fetch?: typeof fetch;
+  /** `kanbai poker wait`: pauses between two asks, and the clock of its timeout. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly now?: () => number;
 }
 
 export interface JsonOption {
   readonly json?: boolean;
 }
-
-/** A service result: a success, or a refusal answered with exit code 1. */
-type ServiceResult = { readonly ok: true } | Refusal<string, unknown>;
 
 /** What every command group shares. */
 export interface CommandContext {
@@ -51,10 +53,10 @@ export interface CommandContext {
    * Resolves `<ref>` against the followed repositories, runs the service call on it and returns
    * its success; a refusal is thrown (exit code 1).
    */
-  readonly onTask: <R extends ServiceResult>(
+  readonly onTask: <Success extends { readonly ok: true }>(
     input: string,
-    call: (svc: CliServices, ref: TaskRef) => Promise<R>,
-  ) => Promise<Extract<R, { ok: true }>>;
+    call: (svc: CliServices, ref: TaskRef) => Promise<Success | Refusal<string, unknown>>,
+  ) => Promise<Success>;
   /** A subcommand with `--json`. */
   readonly command: (parent: Command, nameAndArgs: string, description: string) => Command;
 }
@@ -79,14 +81,11 @@ export function createCommandContext(runtime: CliRuntime): CommandContext {
     emit(options, output, text, written.warnings);
   };
 
-  const onTask = async <R extends ServiceResult>(
-    input: string,
-    call: (svc: CliServices, ref: TaskRef) => Promise<R>,
-  ): Promise<Extract<R, { ok: true }>> => {
+  const onTask: CommandContext['onTask'] = async (input, call) => {
     const svc = await getServices();
     const result = await call(svc, resolveTaskRef(input, await followed(svc)));
     if (!result.ok) refuse(result);
-    return result as Extract<R, { ok: true }>;
+    return result;
   };
 
   const command: CommandContext['command'] = (parent, nameAndArgs, description) =>

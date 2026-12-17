@@ -1,4 +1,10 @@
-import { ForgeAuthError, ForgeError, ForgeRateLimitError, type RepoBatchItem } from '@kanbai/core';
+import {
+  ForgeAuthError,
+  ForgeError,
+  ForgeRateLimitError,
+  isPlainObject,
+  type RepoBatchItem,
+} from '@kanbai/core';
 
 /** One entry of the `errors` of a GraphQL answer. GitHub gives a `type`, GitLab does not. */
 export interface GraphqlErrorEntry {
@@ -158,10 +164,7 @@ export async function runAliasedBatch<U, T>(
       }
       return;
     }
-    const data =
-      typeof answer.data === 'object' && answer.data !== null
-        ? (answer.data as Readonly<Record<string, unknown>>)
-        : {};
+    const data = isPlainObject(answer.data) ? answer.data : {};
     await Promise.all(
       units.map(async (unit, index) => {
         const alias = batchAlias(index);

@@ -8,6 +8,7 @@ import { PatternRouter } from 'hono/router/pattern-router';
 import { errorBody, errorResponse, type ErrorBody } from './errors.js';
 import { backlogRoutes } from './routes/backlog.js';
 import { fakeRoutes } from './routes/fake.js';
+import { pokerRoom, pokerRoutes, type PokerRoomOptions } from './routes/poker.js';
 import { repoRoutes } from './routes/repos.js';
 import { reviewRoutes } from './routes/reviews.js';
 import { capacityRoutes, sprintRoutes } from './routes/sprints.js';
@@ -30,6 +31,12 @@ export interface CreateAppOptions {
   readonly port?: number | (() => number);
   /** Receives the detail of unexpected errors. Default: stderr. */
   readonly log?: (message: string) => void;
+  /**
+   * The scrum poker room, linked in the navigation and launched with tickets signed by its key.
+   * Left out, or with a URL that is not HTTP(S) without credentials or a blank key: no link, and
+   * the poker routes answer 404.
+   */
+  readonly poker?: PokerRoomOptions;
 }
 
 /** The current user on one followed host, or why it could not be read. */
@@ -56,8 +63,16 @@ export function createApp(options: CreateAppOptions) {
   const port = options.port ?? DEFAULT_PORT;
   const log = options.log ?? ((message: string) => console.error(message));
 
+  const poker = pokerRoom(options.poker);
   const api = new Hono()
-    .get('/health', (c) => c.json({ ok: true as const, name: PRODUCT_NAME, mode: services.mode }))
+    .get('/health', (c) =>
+      c.json({
+        ok: true as const,
+        name: PRODUCT_NAME,
+        mode: services.mode,
+        pokerUrl: poker?.url ?? null,
+      }),
+    )
     .get('/me', async (c) => {
       const { repos } = await services.config.read();
       const hosts = new Map<string, { forge: ForgeKind; host: string }>();
@@ -81,6 +96,7 @@ export function createApp(options: CreateAppOptions) {
       services.refresh();
       return c.json({ ok: true as const });
     })
+    .route('/poker', pokerRoutes(poker))
     .route('/repos', repoRoutes(services))
     .route('/backlog', backlogRoutes(services))
     .route('/tasks', taskRoutes(services))

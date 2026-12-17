@@ -125,8 +125,8 @@ export interface CreateTaskRequest {
   readonly title: string;
   /** Type key, defined in the repository's `.kanbai.yaml`. */
   readonly type: string;
-  /** Default `normal`. */
-  readonly priority?: Priority;
+  /** One of `PRIORITIES`, default `normal`. Refused with `invalid-priority` otherwise. */
+  readonly priority?: string;
   /** Free Markdown. Default empty. */
   readonly description?: string;
   /** At least one criterion with text. */
@@ -257,8 +257,11 @@ export interface TaskWriteService {
   setType(ref: TaskRef, type: string): Promise<SetTypeResult>;
   /** Sets the `team:*` label, removing the other ones. The repository must declare the team. */
   setTeam(ref: TaskRef, team: string): Promise<SetTeamResult>;
-  /** Sets the `priority:*` label, removing the other ones. */
-  setPriority(ref: TaskRef, priority: Priority): Promise<SetPriorityResult>;
+  /**
+   * Sets the `priority:*` label, removing the other ones. Refused with `invalid-priority` when
+   * `priority` is not one of `PRIORITIES`.
+   */
+  setPriority(ref: TaskRef, priority: string): Promise<SetPriorityResult>;
   /** Sets the `sp:*` label, removing the other ones; null removes the estimate. */
   setStoryPoints(ref: TaskRef, value: StoryPoints | null): Promise<SetStoryPointsResult>;
   /**

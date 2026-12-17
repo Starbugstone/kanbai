@@ -102,7 +102,7 @@ async function load(): Promise<void> {
   const param = { host: repo.host, path: repo.path, number: String(parsed.number) };
   const [body, repoBody, meBody] = await Promise.all([
     reads.call((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].$get({ param }),
+      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].$get({ param, query: {} }),
     ),
     repos.call((api) => api.api.repos.$get({ query: { cached: 'true' } })),
     me.call((api) => api.api.me.$get()),

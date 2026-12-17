@@ -7,7 +7,13 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/coverage/', '**/test-results/', '**/playwright-report/']),
+  globalIgnores([
+    '.claude/worktrees/',
+    '**/dist/',
+    '**/coverage/',
+    '**/test-results/',
+    '**/playwright-report/',
+  ]),
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
   vue.configs['flat/recommended'],
@@ -25,6 +31,32 @@ export default defineConfig(
     languageOptions: {
       parserOptions: { parser: tseslint.parser },
     },
+  },
+  {
+    rules: {
+      '@typescript-eslint/no-unsafe-type-assertion': 'error',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            ':matches(TSAsExpression, TSTypeAssertion) > :matches(TSAsExpression, TSTypeAssertion).expression[typeAnnotation.type="TSUnknownKeyword"]',
+          message:
+            '`x as unknown as T` silences the type checker. Parse the value, or build a typed one.',
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      'packages/{cli,core,forges,poker-server,server,web}/**/*.test.ts',
+      'packages/{core,forges,server}/test/**',
+      'packages/web/src/testing/**',
+    ],
+    rules: { '@typescript-eslint/no-unsafe-type-assertion': 'off' },
+  },
+  {
+    files: ['packages/web/src/composables/useKeptState.ts'],
+    rules: { '@typescript-eslint/no-unsafe-type-assertion': 'off' },
   },
   {
     files: ['packages/web/src/**'],
@@ -73,8 +105,57 @@ export default defineConfig(
     },
   },
   {
+    files: ['packages/poker-web/src/**', 'packages/markdown/src/**'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ['packages/poker-web/src/**'],
+    rules: {
+      'no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@kanbai/poker-server',
+              message:
+                'Import only types from @kanbai/poker-server (import type { PokerAppType }).',
+              allowTypeImports: true,
+            },
+            ...['@kanbai/core', '@kanbai/forges', '@kanbai/server', 'kanbai'].map((name) => ({
+              name,
+              message: 'The poker web app reaches KanbAI through the poker server only.',
+            })),
+            ...builtinModules.map((name) => ({
+              name,
+              message: 'The poker web app runs in the browser.',
+            })),
+          ],
+          patterns: [
+            {
+              regex: '^@kanbai/poker-server/(?!protocol$)',
+              message: 'The poker web app imports @kanbai/poker-server/protocol only.',
+            },
+            {
+              regex: '^@kanbai/(core|forges|server)/',
+              message: 'The poker web app reaches KanbAI through the poker server only.',
+            },
+            { regex: '^node:', message: 'The poker web app runs in the browser.' },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        ...['process', 'Buffer', 'global', '__dirname', '__filename', 'require'].map((name) => ({
+          name,
+          message: 'The poker web app runs in the browser.',
+        })),
+      ],
+    },
+  },
+  {
     files: ['**/*.{js,ts}'],
-    ignores: ['packages/web/src/**'],
+    ignores: ['packages/web/src/**', 'packages/poker-web/src/**', 'packages/markdown/src/**'],
     languageOptions: { globals: globals.node },
   },
   {

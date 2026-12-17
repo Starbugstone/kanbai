@@ -27,6 +27,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Test the verify-kanbai skill scripts
+        run: node --test '.agents/skills/verify-kanbai/scripts/*.test.js'
       - run: pnpm build
       - run: pnpm smoke
 

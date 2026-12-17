@@ -49,13 +49,11 @@ export async function filterRepos(
 }
 
 /** The success of a service result. A refusal is thrown, for the error handler to answer it. */
-export function unwrap<Result extends { readonly ok: boolean }>(
-  result: Result,
-): Extract<Result, { readonly ok: true }> {
-  if (!result.ok) {
-    refuse(result as unknown as Refusal<string, unknown>);
-  }
-  return result as Extract<Result, { readonly ok: true }>;
+export function unwrap<Success extends { readonly ok: true }>(
+  result: Success | Refusal<string, unknown>,
+): Success {
+  if (!result.ok) refuse(result);
+  return result;
 }
 
 function trimSlashes(path: string): string {
@@ -63,9 +61,9 @@ function trimSlashes(path: string): string {
 }
 
 /** The success of a service result without its `ok` field, as a response body. */
-export function successBody<Result extends { readonly ok: boolean }>(
-  result: Result,
-): Omit<Extract<Result, { readonly ok: true }>, 'ok'> {
+export function successBody<Success extends { readonly ok: true }>(
+  result: Success | Refusal<string, unknown>,
+): Omit<Success, 'ok'> {
   const { ok, ...body } = unwrap(result);
   void ok;
   return body;

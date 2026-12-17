@@ -144,7 +144,8 @@ function commitStoryPoints(): void {
   void storyPoints.set(value ?? null);
 }
 
-const onSelect = (event: Event): string => (event.target as HTMLSelectElement).value;
+const onSelect = (event: Event): string =>
+  event.target instanceof HTMLSelectElement ? event.target.value : '';
 
 // Assignee.
 const login = ref('');

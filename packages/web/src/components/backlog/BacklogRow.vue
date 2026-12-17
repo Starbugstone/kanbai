@@ -167,25 +167,27 @@ function commitPoints(): void {
  * (the browser menu).
  */
 function onContextMenu(event: MouseEvent): void {
-  const target = event.target as Element | null;
+  const target = event.target instanceof Element ? event.target : null;
   if (event.shiftKey || target?.closest('input, select, textarea') != null) return;
   event.preventDefault();
   emit('menu', { x: event.clientX, y: event.clientY }, menuButton.value);
 }
 
 function onMenuButton(event: MouseEvent): void {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  if (!(event.currentTarget instanceof Element)) return;
+  const rect = event.currentTarget.getBoundingClientRect();
   emit('menu', { x: rect.left, y: rect.bottom + 4 }, menuButton.value);
 }
 
-const onSelect = (event: Event): string => (event.target as HTMLSelectElement).value;
+const onSelect = (event: Event): string =>
+  event.target instanceof HTMLSelectElement ? event.target.value : '';
 
 /**
  * A click on the card opens the task, or ticks it while a sprint is planned, unless it lands on a
  * control or ends a text selection.
  */
 function onRowClick(event: MouseEvent): void {
-  const target = event.target as Element | null;
+  const target = event.target instanceof Element ? event.target : null;
   if (target?.closest('a, button, input, select, textarea, label') != null) return;
   if ((window.getSelection()?.toString() ?? '') !== '') return;
   if (props.selection !== undefined) {

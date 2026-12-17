@@ -42,15 +42,19 @@ All UI text, generated forge content, code and docs are in **English**.
 
 ## Packages
 
-| Path              | Name             | Content                                                                                                                                                                    |
-| ----------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | `@kanbai/core`   | Domain types, label conventions, `.kanbai.yaml`, issue template, comment formats, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.            |
-| `packages/forges` | `@kanbai/forges` | GitHub and GitLab implementations of `ForgeClient`, token discovery through `gh` / `glab`, `createServices` (composition root of the CLI and the server), `describeError`. |
-| `packages/server` | `@kanbai/server` | Hono app exposing the services as a JSON API, serving the built web app. Exports its `AppType` for `hc`.                                                                   |
-| `packages/web`    | `@kanbai/web`    | Vue app.                                                                                                                                                                   |
-| `packages/cli`    | `kanbai`         | The only published package. Bin `kanbai`: task, repo and sprint commands, which need no server, and `kanbai serve` (starts the server with the bundled web app).           |
+| Path                    | Name                   | Content                                                                                                                                                                                                                                        |
+| ----------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`         | `@kanbai/core`         | Domain types, label conventions, `.kanbai.yaml`, issue template, comment formats, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.                                                                                |
+| `packages/forges`       | `@kanbai/forges`       | GitHub and GitLab implementations of `ForgeClient`, token discovery through `gh` / `glab`, `createServices` (composition root of the CLI and the server), `describeError`.                                                                     |
+| `packages/server`       | `@kanbai/server`       | Hono app exposing the services as a JSON API, serving the built web app. Exports its `AppType` for `hc`.                                                                                                                                       |
+| `packages/web`          | `@kanbai/web`          | Vue app.                                                                                                                                                                                                                                       |
+| `packages/cli`          | `kanbai`               | The only published package. Bin `kanbai`: task, repo and sprint commands, which need no server, and `kanbai serve` (starts the server with the bundled web app).                                                                               |
+| `packages/poker-server` | `@kanbai/poker-server` | Scrum poker room for the LAN (Hono, in memory, live updates by SSE). Reads the backlog and writes estimates through KanbAI's HTTP API; holds no forge token. Private.                                                                          |
+| `packages/poker-web`    | `@kanbai/poker-web`    | Vue app of the poker room, served by `poker-server`. Private.                                                                                                                                                                                  |
+| `packages/markdown`     | `@kanbai/markdown`     | Forge Markdown rendered to HTML safe for `v-html` (markdown-it, DOMPurify, relative URLs resolved against the issue). Browser only: DOMPurify needs `window`. Private.                                                                         |
+| `packages/docker-up`    | `@kanbai/docker-up`    | Host side of `docker-up.sh` (see [Scrum poker](#scrum-poker)): configuration folder, forge tokens, poker key and LAN origin for `docker compose`. One bundled `docker-up.mjs`, exported by the `docker-up` stage of the `Dockerfile`. Private. |
 
-Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`) and on its own code.
+Dependency direction: `core` ← `forges` ← `server` ← `cli`; `web` depends only on `server` types (for `hc`), on `markdown` and on its own code. `poker-server` reaches KanbAI over HTTP only (its dev and test dependencies on `core`, `forges` and `server` start a KanbAI on the fake forge); `poker-web` imports only `@kanbai/poker-server/protocol`, which has no Node import, `@kanbai/markdown`, and the type `PokerAppType` from `@kanbai/poker-server` for `hc`. `markdown` depends on no workspace package and needs a browser: `core`, `forges`, `server`, `cli` and `poker-server` never import it. `cli` imports `@kanbai/poker-server/protocol` too (bundled like the other workspace packages, its tests start a room in memory) and reaches a poker room over HTTP only, for the `kanbai poker` commands. `docker-up` imports `core` and `forges` and inlines them in its bundle; no package imports it.
 
 ## Reusing the legacy app
 
@@ -92,7 +96,7 @@ same time keep each other's changes. A lock whose process no longer runs, or old
 seconds, is removed; an update that cannot take the lock in 15 seconds fails with a message
 naming the lock file. The file itself is written atomically (temporary file, then rename).
 
-No other local state. No database. Tokens are never stored by KanbAI.
+No other local state. No database. Tokens are never stored by KanbAI (a poker seat's token is printed by `kanbai poker join` and handed back by the caller).
 
 A missing file is an empty list. Writes go to a temporary file next to it, then rename it over the file, creating the directory when needed. Implemented in `packages/core/src/config/user-config.ts`.
 
@@ -140,14 +144,131 @@ Commands, JSON shapes and error codes: [cli.md](cli.md). Everything the web UI d
 Implemented in `packages/server/src/`:
 
 - `createServices({ forge: 'real' | 'fake', seedFile? })` of `@kanbai/forges` is the composition root, shared with the CLI; it builds the services with `createKanbaiServices` of `@kanbai/core`. Real: clients from `createForgeProvider()` of `@kanbai/forges`, one per forge kind and host, tokens from `KANBAI_TOKEN_<HOST>` or `gh` / `glab`. Fake: one fake forge loaded from `seedFile`, else env `KANBAI_FAKE_SEED`, serving the seed's host; any other host gets an empty fake forge, so nothing reaches the network. Both modes read the configuration file (`KANBAI_CONFIG` points a fake run at its own file). `refresh()` clears the rules cache and the token cache, and in real mode builds new forge clients (their milestone and user caches go with them); fake forges are kept, since they are the forge.
-- `createApp({ services, staticDir?, port? })` returns the Hono app; `AppType` is its type. `startServer({ services, port, host: '127.0.0.1' })` listens and gives the actual port (port 0 picks one).
+- `createApp({ services, staticDir?, port?, log?, poker? })` returns the Hono app; `AppType` is its type. `startServer({ services, port, host: '127.0.0.1', poker? })` listens and gives the actual port (port 0 picks one). `poker: { url, key }` is the scrum poker room, one option for both halves: `pokerRoom()` (`routes/poker.ts`) keeps the URL's origin and the trimmed key, or drops the room when the URL is not HTTP(S) without credentials or the key is blank. Without a room, health gives `pokerUrl: null` and both poker routes answer 404 `poker-not-configured`, so the sidebar never links a room it cannot open as facilitator. `kanbai serve` builds the option from `KANBAI_POKER_URL` and `POKER_HOST_KEY`, and names the variable in a warning when only one is set or the URL is unusable. The warning goes to stderr in text mode and into the `warnings` array with `--json`.
 - Requests to a `Host` other than `127.0.0.1:<port>` / `localhost:<port>` get 403 `forbidden-host`. Requests other than GET and HEAD without that `Origin` (missing included) get 403 `forbidden-origin`. `/api` requests whose `Sec-Fetch-Site` is `cross-site` or `same-site` get 403 `forbidden-site`, whatever the method: the readiness sync of `GET /api/backlog` and `GET /api/tasks/…` writes labels, and `GET /api/me` runs `gh` / `glab`, so a foreign page's `<img>` must not reach them. `same-origin`, `none` (a URL the user opened) and a missing header (not a browser) pass; web app pages stay reachable from links. `noFraming()` (`security.ts`), mounted before those checks, sets the anti-framing headers on every response, refusals and errors included.
 - Errors are answered `{ "error": { "code", "message", "details" } }`. Routes throw a service refusal with `refuse(refusal)` (or `unwrap(result)` in `routes/shared.ts`): 404 for `task-not-found` and `sprint-not-found`; 422 for the refusals of the request as written (`invalid-host`, `forge-required`, `forge-mismatch`, `repo-not-found`, `missing-rules`, `invalid-rules`, `invalid-repo-url`, `invalid-title`, `unknown-type`, `unknown-team`, `invalid-team`, `dod-required`, `invalid-story-points`, `invalid-priority`, `invalid-assignee`, `reason-required`, `empty-comment`, `conflicting-start-options`, `empty-selection`, `invalid-selection`, `task-unavailable`, `missing-story-points`, `invalid-entries`, `ambiguous-repo`, `invalid-repo`, `uploads-unsupported`, `invalid-file`, `file-too-large`); 409 for any other code. An upload body over the size limit gets 413 `file-too-large` before it is read. Params, query and bodies are validated with zod through `validate()` (`validation.ts`, a `@hono/zod-validator` wrapper): a mismatch → 400 `invalid-request` with `details.issues`. `LabelCaseConflictError` → 409 `label-case-conflict`. Forge `ForgeAuthError` → 401 `forge-auth`, `details.login` carrying `gh auth login --hostname <host>` / `glab auth login --hostname <host>`; a token that `gh` / `glab` cannot give → 401 `forge-auth` with the token provider's message, `details` carrying `forge`, `host`, `reason`, and `login` only when the reason is `not-logged-in`. `ForgePermissionError` (a 403 that is not a rate limit: the account lacks the permission) → 403 `forge-forbidden`, no `login`. `ForgeRateLimitError` → 429 `forge-rate-limit` with `Retry-After`. `ForgeNotFoundError` → 404 `forge-not-found`. `SprintStartIncompleteError` / `SprintCloseIncompleteError` → 502 `sprint-start-incomplete` / `sprint-close-incomplete`, `details.progress` telling what was written per repo. SprintAddAfterCreateError`→ 502`sprint-add-incomplete`, `details.task`naming the task created and`details.step` how far it went (`created`, `attached`, `added`). Other `ForgeError`→ 502`forge-error`. `UserConfigError`→ 500`invalid-config`. Anything else → 500 `internal-error` with a generic message; the detail goes to stderr, with anything shaped like a token redacted.
-- Routes: `GET /api/health`, `GET /api/me` (current user of every followed host, each `{ ok: true, user }` or `{ ok: false, error }`, so one host failing does not hide the others), `POST /api/refresh`, the repository routes (`routes/repos.ts`), `GET /api/backlog` (`routes/backlog.ts`), `GET /api/reviews` (`routes/reviews.ts`), the task routes (`routes/tasks.ts`), and the sprint routes and `GET /api/capacity` (`routes/sprints.ts`), and `GET` / `PUT /api/team` (`routes/team.ts`). Every route, with request and response examples, is in [api.md](api.md). Unknown `/api/*` paths get a JSON 404.
+- Routes: `GET /api/health` (`pokerUrl`: the room's origin or `null`), `POST /api/poker/launch` (303 to the room with a facilitator ticket) and `POST /api/poker/invite` (an invitation ticket for `kanbai poker join --local`), both in `routes/poker.ts`, `GET /api/me` (current user of every followed host, each `{ ok: true, user }` or `{ ok: false, error }`, so one host failing does not hide the others), `POST /api/refresh`, the repository routes (`routes/repos.ts`), `GET /api/backlog` (`routes/backlog.ts`), `GET /api/reviews` (`routes/reviews.ts`), the task routes (`routes/tasks.ts`), and the sprint routes and `GET /api/capacity` (`routes/sprints.ts`), and `GET` / `PUT /api/team` (`routes/team.ts`). Every route, with request and response examples, is in [api.md](api.md). Unknown `/api/*` paths get a JSON 404.
 - Task URLs: `/api/tasks/<host>/<repository path>/<number>[/<action>]`, the path with its slashes unencoded (`:path{.+}`), so nested GitLab groups survive; the forge kind comes from the followed repository in the configuration. `Services` carries `taskReads`, `taskWrites`, `taskWorkflow` and `sprints`; `refresh()` runs `taskReads.refreshAll()`.
 - The app uses Hono's `PatternRouter`. The default router cannot hold `:path{.+}` followed by more segments next to `/sprints/active/…` and `/sprints/:number/…`: its regular expression refuses the set, and its trie fallback then misses the task routes. Every route test runs against the whole app, so a router change that breaks one shows.
 - `staticDir` is served for every other path. A GET that matches no file gets `index.html` (client-side routes) when it is a page navigation (`Accept: text/html`) or its last segment has no file extension, never under `/assets/`; any other miss answers 404, so a stale asset hash fails as a 404, not as HTML with a MIME error.
 - The web app imports `AppType` with `import type` only (`packages/web/src/api.ts`, `hc<AppType>`). ESLint refuses value imports from `@kanbai/server`, any import of `@kanbai/core`, `@kanbai/forges` or `node:*`, and Node globals in `packages/web/src`. The web tsconfig loads Node types only because the server sources it type-checks use them.
+
+### Scrum poker
+
+The room (`@kanbai/poker-server`) is a second server next to `kanbai serve`. It writes estimates
+through KanbAI's HTTP API and holds no forge token. Open it with **Scrum poker** in the local
+sidebar and invite participants with **Copy team link**.
+
+**With Docker.** `./docker-up.sh` needs Docker with BuildKit and Node.js 20 or later on the host. It builds the
+image, takes the launcher out of it (`packages/docker-up`, one file that the
+`docker-up` stage of the `Dockerfile` exports) and runs it with the host's node, where `gh`, `glab` and
+the KanbAI configuration are. The launcher starts `compose.yaml` with:
+
+- the configuration folder `kanbai` uses on this host, mounted read-write: `KANBAI_CONFIG_DIR`
+  when set, else the folder of `resolveUserConfigPath` (`%APPDATA%\kanbai` on Windows,
+  `$XDG_CONFIG_HOME/kanbai`, else `~/.config/kanbai`). The container uses `config.json` in that
+  folder. When `KANBAI_CONFIG` names another file, set `KANBAI_CONFIG_DIR` to a folder that holds
+  only the KanbAI configuration: the launcher does not mount the folder around the file.
+- a `KANBAI_TOKEN_<HOST>` for github.com and for each forge host followed in that configuration,
+  found by `createTokenProvider` of `@kanbai/forges`, as `kanbai serve` finds them: the variable
+  when set, else `gh auth token`, or `glab config get token` then `glab auth status --show-token`.
+  The image has neither `gh` nor `glab`. The tokens reach `docker compose` through its
+  environment only: `compose.tokens.yaml` in `$XDG_CONFIG_HOME/kanbai-poker` (else
+  `~/.config/kanbai-poker`) lists their names.
+  A followed host without a token gets a warning. If two hosts use the same token variable,
+  the launcher stops before reading any tokens. With `KANBAI_FORGE=fake`, it skips token discovery.
+- `KANBAI_PORT` (4242) on loopback and `POKER_PORT` (4343) on `POKER_LAN_BIND` (0.0.0.0).
+- a fresh `POKER_HOST_KEY` shared by the two containers, and `KANBAI_POKER_URL` on
+  `http://localhost:<POKER_PORT>`.
+- `POKER_PUBLIC_URL` on `http://<LAN address>:<POKER_PORT>`. On Windows and WSL (detected by
+  `WSL_DISTRO_NAME`), Docker Desktop publishes ports on Windows. The launcher asks Windows
+  PowerShell for the address. Elsewhere it uses the only IPv4 address outside loopback,
+  link-local, Docker, VM and VPN interfaces. With no address, or several, the launcher stops and asks for `POKER_PUBLIC_URL`,
+  which must be an `http://` or `https://` origin.
+
+Tokens are read at start only: after following a repository on a new host, run `./docker-up.sh`
+again. Running `docker compose` directly requires `KANBAI_CONFIG_DIR` and the variables above.
+
+KanbAI binds `127.0.0.1` inside its container. A `socat` relay listens on the container's address
+and accepts connections from the gateway of the container's network only, the source Docker gives
+published ports (docker-proxy or its NAT). A container on the same network, or a LAN host that
+routes to the container's address (Docker Engine before 28 lets it), is refused before it reaches
+KanbAI. A container on another network of the same Docker host is not: Docker masquerades its
+connection to a published port behind that same gateway (seen on Docker Desktop 29.9.2, WSL 2
+backend), so the relay cannot tell it from the host. Run no untrusted container on the Docker host
+of this stack. Without a default gateway, the container stops at start. With a setup that delivers
+published ports from another source, the relay fails closed: the host gets an empty reply from
+KanbAI.
+
+**Manual start.** Build once with `pnpm build`. Give both servers the same `POKER_HOST_KEY`
+(32 random bytes, base64url), set `KANBAI_POKER_URL` on KanbAI to the room origin the
+facilitator's browser opens, then start the room with `pnpm --filter @kanbai/poker-server start`:
+
+```bash
+export POKER_HOST_KEY="$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")"
+KANBAI_POKER_URL=http://localhost:4343 kanbai serve --port 5000 &
+KANBAI_URL=http://127.0.0.1:5000 pnpm --filter @kanbai/poker-server start
+```
+
+In PowerShell, start the room in a second process and keep KanbAI in the foreground.
+
+```powershell
+$env:POKER_HOST_KEY = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
+$env:KANBAI_POKER_URL = 'http://localhost:4343'
+$env:KANBAI_URL = 'http://127.0.0.1:5000'
+$room = Start-Process node -ArgumentList 'packages/poker-server/dist/main.js' -PassThru
+try { kanbai serve --port 5000 } finally { $room.Kill() }
+```
+
+The room uses only the origin of each HTTP(S) URL. It rejects URLs with credentials.
+The room reads (`packages/poker-server/src/main.ts`):
+
+| Variable           | Default                             | Meaning                                                                                   |
+| ------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| `POKER_HOST_KEY`   | none, required                      | The key KanbAI signs launch tickets with.                                                 |
+| `KANBAI_URL`       | `http://127.0.0.1:4242`             | The local KanbAI it writes through, on `127.0.0.1` or `localhost`, which KanbAI requires. |
+| `POKER_PORT`       | `4343`                              | Port of the room.                                                                         |
+| `POKER_BIND`       | `0.0.0.0`                           | Address the room listens on.                                                              |
+| `POKER_PUBLIC_URL` | `http://<first LAN address>:<port>` | Origin of the team link.                                                                  |
+| `POKER_WEB_DIR`    | `packages/poker-web/dist`           | The built poker web app.                                                                  |
+
+During development, build `@kanbai/web` and run the poker server and poker web dev commands.
+The poker dev API prints its own fake KanbAI URL. Open the sidebar there and set
+`KANBAI_POKER_URL` if Vite uses a port other than 5173. The poker dev API listens on
+`POKER_DEV_PORT` (4343), where the poker web dev server proxies `/api`; `POKER_DEV_HOST` is the
+address that dev server listens on (`localhost`).
+
+KanbAI signs single-use launch tickets valid for 60 seconds. A new launch replaces the previous
+facilitator session. The poker app clears URL fragments and uses HttpOnly SameSite=Strict cookies
+for seats and a two-hour facilitator session scoped to `/api/host`. Leaving signs the facilitator
+out. Relaunch from KanbAI to resume. The lobby sees only the session name, open flag and seat
+count. Anyone with the current invitation can join and see issues and results. The pending queue
+is private to the facilitator. Replacing the link or removing a player invalidates outstanding
+invitations and preserves other seats. Ending the session clears all seats and both grants.
+
+`POST /api/poker/invite` signs a second kind of single-use ticket, over an `invite.` prefix: the
+room trades it (`POST /api/invite`) for the current team invitation only, so an agent on the
+facilitator's machine joins with `kanbai poker join --local` without the team link. It grants
+nothing a local process could not already get from the launcher, and less: no facilitator session.
+
+The CLI joins with the invitation in the team link and reads the seat token from the
+`poker-seat` cookie. Only `kanbai poker join` prints this token. The CLI keeps no cookie jar.
+The room requires a seat for `GET /api/seat` and `GET /api/details`. An AI player stays
+present by polling, expires after four hours and explains each vote. The room hides the
+explanation along with the card until reveal.
+
+Issue edits from the room carry the content, type and priority they started from. The room reads
+the issue past KanbAI's cache before it writes a label and refuses a field changed on the forge
+since (`content-changed`). It checks for stale labels before it writes the content, then writes
+the labels. A later label failure can leave earlier writes in place.
+
+Facilitator commands (reveal, revote, skip, timer, decide) name their round and are refused
+with `round-changed` once the table has moved on.
+
+The default Docker mapping exposes poker over HTTP on the LAN. Use it only on a trusted network.
+For private work use an HTTPS reverse proxy, set `POKER_PUBLIC_URL` to its HTTPS origin and
+`POKER_LAN_BIND=127.0.0.1` for a proxy on the same host. Preserve the Host header, disable SSE
+buffering and keep KanbAI itself on loopback. HTTPS team cookies carry the Secure flag.
 
 ## Packaging
 

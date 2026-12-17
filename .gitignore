@@ -11,10 +11,12 @@ playwright/.cache/
 
 # Logs and local env
 *.log
+.env
 .env.local
 .env.*.local
 
 # Editors and OS
+.claude/worktrees/
 .idea/
 .vscode/*
 !.vscode/extensions.json

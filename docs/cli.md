@@ -39,12 +39,12 @@ follows with these commands is in [agent-guide.md](agent-guide.md), also printed
 
 ### Exit codes
 
-| Code | Meaning                                                                                                                                                                                                                                                                                                           |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Success.                                                                                                                                                                                                                                                                                                          |
-| `1`  | Business refusal: the code of the service (`missing-rules`, `not-followed`, `task-not-found`, `assigned-to-someone-else`, `already-blocked`, `unknown-type`, `no-active-sprint`, `missing-story-points`, `sprint-not-found`, …), `no-sprint`, or `label-case-conflict`.                                           |
-| `2`  | Usage error: `usage` (commander errors, missing or conflicting options), `invalid-ref`, `invalid-repo`, `invalid-repo-url`, `ambiguous-repo`, `file-unreadable`, `invalid-forge-mode`, `invalid-fake-seed`, `invalid-config`, `port-in-use`, `port-unavailable`, `web-app-missing`.                               |
-| `3`  | Forge or authentication error (`forge-auth`, `forge-forbidden`, `forge-rate-limit`, `forge-not-found`, `forge-error`), a write stopped half way (`sprint-start-incomplete`, `sprint-close-incomplete`, `sprint-add-incomplete`), or `internal-error` for anything unexpected (secrets redacted from the message). |
+| Code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Success.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `1`  | Business refusal: the code of the service (`missing-rules`, `not-followed`, `task-not-found`, `assigned-to-someone-else`, `already-blocked`, `unknown-type`, `no-active-sprint`, `missing-story-points`, `sprint-not-found`, …), `no-sprint`, `label-case-conflict`, or what a poker room refuses (`not-seated`, `room-closed`, `round-changed`, `round-revealed`, `spectator`, `wait-timeout`, …).                 |
+| `2`  | Usage error: `usage` (commander errors, missing or conflicting options), `invalid-ref`, `invalid-repo`, `invalid-repo-url`, `ambiguous-repo`, `file-unreadable`, `invalid-forge-mode`, `invalid-fake-seed`, `invalid-config`, `port-in-use`, `port-unavailable`, `web-app-missing`, and for the poker commands: `poker-url-missing`, `invalid-poker-url`, `invalid-card`, `invalid-reason`, `reason-not-allowed`.   |
+| `3`  | Forge or authentication error (`forge-auth`, `forge-forbidden`, `forge-rate-limit`, `forge-not-found`, `forge-error`), a write stopped half way (`sprint-start-incomplete`, `sprint-close-incomplete`, `sprint-add-incomplete`), `poker-unreachable` or `poker-error` (the poker room does not answer, or answers something else), or `internal-error` for anything unexpected (secrets redacted from the message). |
 
 `forge-auth` details carry `login`, the command to run (`gh auth login --hostname <host>` /
 `glab auth login --hostname <host>`), when logging in again is the fix. `forge-forbidden` means the
@@ -58,12 +58,16 @@ would create a second issue; the message says what is left to do on that task.
 
 ### Environment
 
-| Variable              | Effect                                                                                                                 |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `KANBAI_CONFIG`       | Configuration file (the followed repositories). See [architecture.md](architecture.md#user-configuration).             |
-| `KANBAI_TOKEN_<HOST>` | Token for a host, instead of `gh` / `glab`.                                                                            |
-| `KANBAI_FORGE`        | `real` (default) or `fake`.                                                                                            |
-| `KANBAI_FAKE_SEED`    | With `KANBAI_FORGE=fake`: JSON seed of the in-memory fake forge (`FakeForgeSeed`). Writes last as long as the command. |
+| Variable              | Effect                                                                                                                  |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `KANBAI_CONFIG`       | Configuration file (the followed repositories). See [architecture.md](architecture.md#user-configuration).              |
+| `KANBAI_TOKEN_<HOST>` | Token for a host, instead of `gh` / `glab`.                                                                             |
+| `KANBAI_FORGE`        | `real` (default) or `fake`.                                                                                             |
+| `KANBAI_FAKE_SEED`    | With `KANBAI_FORGE=fake`: JSON seed of the in-memory fake forge (`FakeForgeSeed`). Writes last as long as the command.  |
+| `KANBAI_POKER_URL`    | `kanbai serve` links the room origin, with `POKER_HOST_KEY` only. Poker commands use the full team link.                |
+| `POKER_HOST_KEY`      | `kanbai serve` only, with `KANBAI_POKER_URL`. Signs one-time poker launches: the same random value as the poker server. |
+| `KANBAI_POKER_TOKEN`  | The seat of the poker commands, as `kanbai poker join` printed it (`--token` wins).                                     |
+| `KANBAI_URL`          | `kanbai poker join --local` only: the running `kanbai serve` (default `http://127.0.0.1:4242`, `--kanbai-url` wins).    |
 
 ## Commands
 
@@ -381,6 +385,121 @@ Compares the closing comments of a sprint with the summaries of its milestones.
 `SprintCheckOutput`: `{ sprint; team; mismatches: SprintMismatch[]; repoWarnings }`. Refused with
 `sprint-not-found`.
 
+### Scrum poker
+
+The poker commands use the room over HTTP and need no forge access. Give the full link from
+**Copy team link** with `--url <url>` or `KANBAI_POKER_URL`. Keep the invitation private.
+Only `join` sends its `#invite=` value, in the request body. An absent or replaced invitation
+returns `invite-required`. Ask the facilitator for a fresh link. Commands after joining can
+use the room origin. Without a URL, exit 2 with `poker-url-missing`.
+
+On the machine that runs `kanbai serve` with the room, `kanbai poker join --local` needs no team
+link: the CLI asks that KanbAI for a single-use invitation ticket (`POST /api/poker/invite`), trades
+it at the room for the current invitation and joins with it. The ticket opens a seat only, never the
+facilitator. The room is the one KanbAI links (`url` of the output): give it to the next commands.
+
+KanbAI stores no seat. `kanbai poker join` prints the seat's token (the room's player token); the
+other commands take it from `--token <token>`, else `KANBAI_POKER_TOKEN`, and ask the room who it
+seats. Anyone holding the token plays from the seat: keep it out of logs. An AI seat's token works
+for 4 hours from its join (`expiresAt`), then the room refuses it and removes the seat; join again
+for a new one. A seat the room no longer knows (expired, the facilitator removed it) exits 1 with
+`not-seated`, `details.reason` being the room's code (`seat-expired`, `unknown-player`). When the
+facilitator ended the session (closing clears every seat), it exits 1 with `room-closed` instead.
+
+An **AI seat** (`join --ai`) is shown as AI at the table, and every card it plays needs `--reason`:
+which story points it chose and why, in at most 2 sentences and 400 characters (a sentence ends with
+`.`, `!`, `?` or `…` followed by a space; `0.5` ends nothing). The room keeps every card and every
+reason hidden until the facilitator reveals the cards, so nobody is anchored, then shows the
+reasons to everyone. A human seat gives no reason. The steps an agent follows are in
+[agent-guide.md](agent-guide.md#scrum-poker).
+
+A room that does not answer exits 3 with `poker-unreachable`, one that answers something else
+with `poker-error`. What the room refuses exits 1 with the room's code (`room-closed`,
+`round-revealed`, `round-changed`, `spectator`, …), a request it finds malformed exits 2.
+
+The types of the shapes below (`RoomSnapshot`, `TaskSummary`, `TaskDetails`, `Decision`, `Card`)
+are those of `@kanbai/poker-server/protocol`; `PlayerView` carries `ai` and `reason` (null until
+the reveal, always null for a human).
+
+```ts
+interface PokerSeatView {
+  playerId: string;
+  name: string;
+  ai: boolean;
+  seated: boolean; // false once the room forgot the seat
+  spectator: boolean;
+  voted: boolean; // the room hides every card, yours included, until the reveal
+  expiresAt: string | null; // when an AI seat's token stops working (ISO 8601), null for a human
+}
+```
+
+### `kanbai poker state [--url <url>] [--token <token>]`
+
+The output is `{ url: string; room: (RoomSnapshot & { queue: [] }) | Lobby; you: PokerSeatView | null }`.
+Without a valid seat, `you` is null and `room` contains only `open`, `name` and `playerCount`.
+Seated players see the current task, players, round, votes and decisions. Cards and reasons
+stay hidden until reveal. Only the facilitator can read the queue. The CLI keeps `queue: []` for seated players.
+
+### `kanbai poker task [--url <url>] [--token <token>]`
+
+Requires a seat. Returns the information needed for an estimate. `PokerTaskOutput`:
+
+```ts
+interface PokerTaskOutput {
+  url: string;
+  phase: 'voting' | 'revealed';
+  round: number; // pass it to vote --round
+  task: TaskSummary | null; // null in a free round: nothing to estimate
+  details: TaskDetails | null; // description, definitionOfDone (Markdown), status, assignee, types
+  detailsError: string | null; // why details is null although there is a task
+  cards: Card[]; // 0 0.5 1 2 3 5 8 13 20 40 100 ? coffee
+  reasonRules: { maxSentences: number; maxLength: number }; // 2, 400
+  decisions: Decision[]; // estimates decided in this session, newest first: the team's scale
+  you: PokerSeatView | null;
+  next: string; // what to do next: the vote command line when it is your turn (without credentials)
+}
+```
+
+The room reads the issue through KanbAI when a task is put on the table: the command waits up to
+3 seconds for that read to finish.
+
+### `kanbai poker join --name <name> [--ai] [--avatar <avatar>] [--local] [--kanbai-url <url>] [--url <url>] [--token <token>]`
+
+Takes a seat, once the facilitator has opened the room (`room-closed` before), and prints its token.
+`--ai` seats an AI agent. `--avatar` is a seat buddy id of the room (`owl`, `fox`, `panda`, …),
+picked by the room by default. When the given token still holds a seat, it is kept and nothing is
+joined. `--local` invites you through the KanbAI on this machine instead of a team link (`--url`
+with it exits 2, `invalid-option`, as does `--kanbai-url` without it). `--kanbai-url` (default
+`KANBAI_URL`, else `http://127.0.0.1:4242`) is that KanbAI: exit 3 `kanbai-unreachable` when it
+does not answer, exit 1 `poker-not-configured` when it links no room, `invalid-invite-ticket` when
+the room does not share its key. `PokerJoinOutput`:
+`{ url; you: PokerSeatView; alreadySeated: boolean; token: string; expiresAt: string | null }`.
+Without `--json`, the last line is `export KANBAI_POKER_TOKEN=<token>`.
+
+### `kanbai poker wait [--timeout <seconds>] [--url <url>] [--token <token>]`
+
+Waits until a task on the table needs your card (voting, not voted yet, not watching), then prints
+`PokerTaskOutput` as `kanbai poker task` does. It asks the room every 2 seconds, which also keeps the
+seat in use: the room removes an AI seat that makes no request for 3 minutes. `--timeout` (default 900, at most 86400) ends it with exit 1 `wait-timeout`. Exits 1
+with `room-closed` when the facilitator closes the room, `not-seated` without a token or once the
+seat is gone (expired included).
+
+### `kanbai poker vote <card> [--reason <text>] [--round <number>] [--url <url>] [--token <token>]`
+
+Plays `<card>` this round, one of the deck (`invalid-card` otherwise, exit 2). An AI seat must give
+`--reason`, checked before anything is sent (`invalid-reason`, exit 2, the message says what is
+wrong); a human seat must not (`reason-not-allowed`). `--round`, the `round` of `kanbai poker
+task`, makes the room refuse the card with `round-changed` once the table has moved on, instead of
+playing it on another task. Without `--round`, the CLI reads the current round before voting. Playing again in the same round replaces the card. Refused with
+`round-revealed` once the cards are revealed. `PokerVoteOutput`:
+`{ url; card: Card; reason: string | null; round: number; task: TaskSummary | null }`, `reason` as
+the room stores it (whitespace collapsed), null for a human.
+
+### `kanbai poker leave [--url <url>] [--token <token>]`
+
+Leaves the room; the token then seats nobody. `PokerLeaveOutput`: `{ url; left: boolean }`, `left`
+false without a token or when the room no longer seated it.
+
 ### `kanbai serve [--port 4242] [--no-open]`
 
 Starts the local server (the JSON API and the web UI) on `127.0.0.1` only, prints its URL and
@@ -392,6 +511,7 @@ interface ServeOutput {
   url: string; // http://127.0.0.1:<port>
   port: number;
   forge: 'real' | 'fake';
+  warnings?: readonly string[];
 }
 ```
 
@@ -400,7 +520,17 @@ port is taken (the message suggests `--port`), `port-unavailable` when it needs 
 `web-app-missing` when the package has no built web app (run from the sources without
 `pnpm build`), `usage` on a port that is not a number from 0 to 65535. A browser that cannot be
 opened is not an error: the URL is printed. The server reads the same environment variables as
-the other commands; with `KANBAI_FORGE=fake`, the fake forge's writes last as long as the server.
+the other commands to reach the forges; with `KANBAI_FORGE=fake`, the fake forge's writes last as
+long as the server.
+
+It also reads two variables of its own for the [Scrum poker](#scrum-poker) room. With both
+`KANBAI_POKER_URL` (the room's address: only its origin is kept) and `POKER_HOST_KEY` (the key the
+room was started with), the sidebar shows **Scrum poker**, which opens the room as facilitator,
+and `kanbai poker join --local` can ask this server for an invitation. With only one of them, a
+blank key, or a URL that is not HTTP(S) without credentials, the server starts without the room
+and names the variable in a warning without exposing its value. Text mode prints the warning on
+stderr. With `--json`, the warning goes in the `warnings` array on stdout. Without either variable,
+the server omits the warning and the array. The routes are in [api.md](api.md#post-apipokerlaunch).
 
 ### `kanbai help [topic…]`
 

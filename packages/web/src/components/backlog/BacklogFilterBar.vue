@@ -66,14 +66,16 @@ const bar = ref<HTMLElement | null>(null);
 const dropdowns = () => [...(bar.value?.querySelectorAll('details') ?? [])];
 
 function onToggle(event: Event): void {
-  const opened = event.target as HTMLDetailsElement;
-  if (!opened.open) return;
+  const opened = event.target;
+  if (!(opened instanceof HTMLDetailsElement) || !opened.open) return;
   for (const details of dropdowns()) if (details !== opened) details.open = false;
 }
 
 function onPointerDown(event: PointerEvent): void {
   for (const details of dropdowns()) {
-    if (details.open && !details.contains(event.target as Node)) details.open = false;
+    if (details.open && !(event.target instanceof Node && details.contains(event.target))) {
+      details.open = false;
+    }
   }
 }
 

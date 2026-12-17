@@ -1,5 +1,5 @@
 import type { InferResponseType } from 'hono/client';
-import type { LocationQuery, LocationQueryRaw } from 'vue-router';
+import type { LocationQuery } from 'vue-router';
 import type { ApiClient } from '../../api.js';
 import {
   emptyFilters,
@@ -50,7 +50,7 @@ export function kanbanFiltersFromQuery(query: LocationQuery): BacklogFilters {
 }
 
 /** The URL query of the Kanban filters, without the empty ones. */
-export function kanbanFiltersToQuery(filters: BacklogFilters): LocationQueryRaw {
+export function kanbanFiltersToQuery(filters: BacklogFilters): Record<string, string[]> {
   const kept = emptyFilters();
   for (const key of KANBAN_FILTER_KEYS) kept[key] = [...filters[key]];
   return filtersToQuery(kept);

@@ -251,8 +251,8 @@ export function filtersFromQuery(query: LocationQuery): BacklogFilters {
 }
 
 /** The URL query of the filters, without the empty ones. */
-export function filtersToQuery(filters: BacklogFilters): LocationQueryRaw {
-  const query: LocationQueryRaw = {};
+export function filtersToQuery(filters: BacklogFilters): Record<string, string[]> {
+  const query: Record<string, string[]> = {};
   for (const key of FILTER_KEYS) {
     if (filters[key].length > 0) query[key] = [...filters[key]];
   }

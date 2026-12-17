@@ -17,5 +17,6 @@ export {
   type ErrorBody,
   type ErrorResponse,
 } from './errors.js';
+export { pokerRoom, type PokerRoomOptions } from './routes/poker.js';
 export { allowedOrigins } from './security.js';
 export { startServer, type RunningServer, type StartServerOptions } from './start.js';

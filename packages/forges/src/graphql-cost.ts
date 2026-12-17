@@ -398,11 +398,11 @@ export function selectAnswer(query: string, variables: Variables, data: unknown)
   const select = (selections: readonly Selection[], value: unknown): unknown => {
     if (Array.isArray(value)) return value.map((item) => select(selections, item));
     if (typeof value !== 'object' || value === null) return value;
-    const source = value as Readonly<Record<string, unknown>>;
+    const source = new Map<string, unknown>(Object.entries(value));
     const out: Record<string, unknown> = {};
     for (const [key, children] of fieldsByKey(selections, new Map(), new Set())) {
-      if (!(key in source)) continue;
-      out[key] = children.length === 0 ? source[key] : select(children, source[key]);
+      if (!source.has(key)) continue;
+      out[key] = children.length === 0 ? source.get(key) : select(children, source.get(key));
     }
     return out;
   };

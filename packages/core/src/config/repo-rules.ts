@@ -1,5 +1,6 @@
 import { LineCounter, parseDocument, type YAMLError } from 'yaml';
 import { z } from 'zod';
+import { isPlainObject } from '../domain/plain-object.js';
 
 /** Pattern of a task type key: lowercase kebab-case. */
 export const TYPE_KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -14,10 +15,6 @@ function requiredOr(message: string) {
 
 const TYPE_KEY_ERROR = 'expected a lowercase kebab-case type key (a-z, 0-9 and single hyphens)';
 const TEAM_KEY_ERROR = 'expected a lowercase kebab-case team key (a-z, 0-9 and single hyphens)';
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const typeRuleSchema = z
   .strictObject(

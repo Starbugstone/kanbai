@@ -81,7 +81,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 function onFocusIn(event: FocusEvent): void {
   if (!isInnermost() || panel.value === null) return;
-  if (!panel.value.contains(event.target as Node | null)) focusInitial();
+  if (!(event.target instanceof Node && panel.value.contains(event.target))) focusInitial();
 }
 
 function onBackdrop(): void {

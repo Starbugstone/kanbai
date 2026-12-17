@@ -143,7 +143,7 @@ let loaded = 0;
 /** Reads the board. Returns the number of this read, to compare with `loaded`. */
 async function loadBoard(): Promise<number> {
   const request = ++latest;
-  const query = kanbanFiltersToQuery(filters.value) as Record<string, string[]>;
+  const query = kanbanFiltersToQuery(filters.value);
   let body;
   try {
     body = await board.send<ActiveSprint>((api) => api.api.sprints.active.$get({ query }));

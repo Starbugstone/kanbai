@@ -16,17 +16,23 @@ Read first:
 
 ## Package layout
 
-| Path              | Name             | Content                                                                                                  |
-| ----------------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | `@kanbai/core`   | Domain types, conventions, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue. |
-| `packages/forges` | `@kanbai/forges` | GitHub and GitLab `ForgeClient` implementations, token discovery, `createServices` (CLI and server).     |
-| `packages/server` | `@kanbai/server` | Hono JSON API, serves the built web app, exports `AppType` for `hc`.                                     |
-| `packages/web`    | `@kanbai/web`    | Vue 3 + Vite app.                                                                                        |
-| `packages/cli`    | `kanbai`         | The only published package. Bin `kanbai`: every command calls the services directly, no server needed.   |
-| `e2e`             | `@kanbai/e2e`    | Playwright journeys against the built `kanbai serve` on the fake forge. Private.                         |
+| Path                    | Name                   | Content                                                                                                                                                         |
+| ----------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`         | `@kanbai/core`         | Domain types, conventions, rules, services, `ForgeClient` interface, fake forge. No HTTP server, no Vue.                                                        |
+| `packages/forges`       | `@kanbai/forges`       | GitHub and GitLab `ForgeClient` implementations, token discovery, `createServices` (CLI and server).                                                            |
+| `packages/server`       | `@kanbai/server`       | Hono JSON API, serves the built web app, exports `AppType` for `hc`.                                                                                            |
+| `packages/web`          | `@kanbai/web`          | Vue 3 + Vite app.                                                                                                                                               |
+| `packages/cli`          | `kanbai`               | The only published package. Bin `kanbai`: every command calls the services directly, no server needed.                                                          |
+| `packages/poker-server` | `@kanbai/poker-server` | Scrum poker room (Hono, SSE). Talks to KanbAI over HTTP only, holds no forge token. Private.                                                                    |
+| `packages/poker-web`    | `@kanbai/poker-web`    | Vue app of the poker room. Imports only `@kanbai/poker-server/protocol` and `@kanbai/markdown`. Private.                                                        |
+| `packages/markdown`     | `@kanbai/markdown`     | Markdown to sanitized HTML (markdown-it, DOMPurify) for `web` and `poker-web`. Browser only. Private.                                                           |
+| `packages/docker-up`    | `@kanbai/docker-up`    | Host side of `docker-up.sh`: configuration folder, forge tokens, poker settings. One bundled `.mjs`, exported by the `Dockerfile`'s `docker-up` stage. Private. |
+| `e2e`                   | `@kanbai/e2e`          | Playwright journeys against the built `kanbai serve` on the fake forge. Private.                                                                                |
 
 Dependency direction: `core` ← `forges` ← `server` ← `cli`. `web` depends only on `server` types
-(for `hc`) and on its own code. Never import against that direction.
+(for `hc`), on `markdown` and on its own code. `poker-web` also takes the `PokerAppType` type of
+`@kanbai/poker-server` (for `hc`), never its code. `docker-up` bundles `core` and `forges`; no
+package imports it. Never import against that direction.
 
 Packages import each other by name (`import { … } from '@kanbai/core'`), declared as
 `"workspace:*"` dependencies (devDependencies of `kanbai`, which inlines them). Each package exports a `@kanbai/source` condition that points at
@@ -40,10 +46,10 @@ Node 24 or later. `corepack enable` provides the pinned pnpm.
 
 ```bash
 pnpm install
-pnpm lint        # ESLint + Prettier check, whole repo
+pnpm lint        # ESLint + Prettier check, whole repo; no source file copied across packages
 pnpm format      # Prettier write
 pnpm typecheck   # tsc / vue-tsc in every package
-pnpm test        # Vitest in every package
+pnpm test        # Vitest in every package, node:test for scripts/
 pnpm build       # every package, in dependency order
 pnpm smoke       # after build: pack kanbai, install the tarball, run --version and serve
 pnpm e2e         # after build: Playwright journeys (e2e/) against kanbai serve on the fake forge
@@ -57,6 +63,11 @@ pnpm --filter @kanbai/core test           # one package only
 
 To give the user a link to the running app, follow the `run-app` skill
 ([`.agents/skills/run-app/SKILL.md`](.agents/skills/run-app/SKILL.md)).
+To prove a change in the running app (web journeys or CLI commands on the fake forge, with
+evidence), follow the `verify-kanbai` skill
+([`.agents/skills/verify-kanbai/SKILL.md`](.agents/skills/verify-kanbai/SKILL.md)).
+Before any PR update (push, description, answer to a review), follow the `review-kanbai` skill
+([`.agents/skills/review-kanbai/SKILL.md`](.agents/skills/review-kanbai/SKILL.md)).
 
 A task is done when `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` pass at the root.
 CI (`.github/workflows/ci.yml`) runs the same steps on Node 24, then `pnpm smoke`, and `pnpm e2e` in
@@ -86,6 +97,13 @@ The first time: `pnpm --filter @kanbai/e2e exec playwright install chromium`.
   (mocked `fetch`).
 - Test behaviour the way a caller uses it (a service call, an HTTP request, a CLI invocation).
   "It did not throw" is not a test.
+- A test must fail when the behaviour it protects is removed. Check it once: disable that code,
+  watch the test fail, restore it.
+- A refusal test starts from a request that passes and changes one condition. It asserts the error
+  code and that nothing was written to the forge, the configuration or the room.
+- A test never reads private fields, casts to reach them, or sends inputs the code does not read.
+- A configuration mode a change touches is tested in every combination: neither option, each alone,
+  both, and an invalid value.
 
 ## Reusing the legacy app
 

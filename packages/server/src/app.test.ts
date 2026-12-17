@@ -64,7 +64,12 @@ describe('GET /api/health', () => {
     const { app } = appWith(await fakeServices());
     const response = await app.request(`${BASE}/api/health`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, name: 'KanbAI', mode: 'fake' });
+    expect(await response.json()).toEqual({
+      ok: true,
+      name: 'KanbAI',
+      mode: 'fake',
+      pokerUrl: null,
+    });
   });
 
   it('answers on localhost too', async () => {

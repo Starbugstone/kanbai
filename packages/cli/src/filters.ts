@@ -139,13 +139,14 @@ function oneOf<T extends string>(
   allowed: readonly T[],
   option: string,
 ): T[] {
-  for (const value of values) {
-    if (!(allowed as readonly string[]).includes(value)) {
+  const isAllowed = (value: string): value is T => (allowed as readonly string[]).includes(value);
+  return values.map((value) => {
+    if (!isAllowed(value)) {
       throw new UsageError(
         'usage',
         `${option} must be one of ${allowed.join(', ')}, not "${value}".`,
       );
     }
-  }
-  return values as T[];
+    return value;
+  });
 }
