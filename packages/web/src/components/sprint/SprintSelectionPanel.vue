@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import AppButton from '../ui/AppButton.vue';
 import AppIcon from '../ui/AppIcon.vue';
-import { repoKey } from '../backlog/backlog.js';
 import { useRepoNames } from '../../composables/useRepoNames.js';
 import { formatSp, taskPath } from '../task/task.js';
 import { averageCapacity, sprintTitle, type CapacityHistory, type StartWarning } from './sprint.js';
@@ -16,7 +15,7 @@ import type { SelectionEntry } from './useSprintStart.js';
  * the parent sends the values and passes the answer back. A title opens the task in a new tab,
  * so the selection stays as it is.
  */
-const { repoLabelOr } = useRepoNames();
+const { repoLabel } = useRepoNames();
 const props = defineProps<{
   sprint: number | null;
   resume?: boolean;
@@ -88,7 +87,7 @@ const inputClass =
               >{{ entry.item.title }}</RouterLink
             >
             <span class="text-[11px] text-text-muted"
-              >{{ repoLabelOr(entry.item.repo, repoKey(entry.item.repo)) }} #{{ entry.item.number }}
+              >{{ repoLabel(entry.item.repo) }} #{{ entry.item.number }}
               · estimate
               <span data-testid="selected-estimate">{{ formatSp(entry.item.estimate) }}</span></span
             >

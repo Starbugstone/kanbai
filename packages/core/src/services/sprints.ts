@@ -8,11 +8,12 @@ import {
   sprintName,
 } from '../domain/sprint-records.js';
 import { deriveTask, isOtherTeam } from '../domain/task.js';
+import { localDate } from '../domain/time-tracking.js';
 import type { IssueSnapshot, RepoRef, TaskRef } from '../domain/types.js';
 import { ForgeError, ForgeNotFoundError } from '../forge/errors.js';
 import type { ForgeClient, ForgeMilestone } from '../forge/forge-client.js';
 import { ensureNextSprintLabel } from './labels.js';
-import { localDate, readReadiness } from './readiness.js';
+import { readReadiness } from './readiness.js';
 import { createSprintReports, type SprintReports } from './reports.js';
 import {
   createLimiter,
@@ -27,6 +28,7 @@ import {
   type RepoWarning,
 } from './common.js';
 import { createSprintClosing, type SprintClosing } from './sprint-closing.js';
+import { createSprintConsistency, type SprintConsistency } from './sprint-consistency.js';
 import {
   createSprintStart,
   type CapacitySource,
@@ -37,12 +39,12 @@ import {
 } from './sprint-start.js';
 import {
   ensureMilestone,
+  hasSprintComment,
   leaveNextSprintQueue,
   type InspectedTask,
   type ReadTask,
   type Unavailable,
 } from './sprint-tasks.js';
-import { sprintRecordsOf } from './sprint-history.js';
 import { createSprintTimeReports, type SprintTimeReports } from './sprint-time.js';
 import type { ForgeProvider, RepositoryService } from './repositories.js';
 import {
@@ -50,18 +52,15 @@ import {
   otherOpenSprint,
   parseSprintMilestoneTitle,
   sprintMilestoneTitle,
+  type ClosingSprintsRead,
   type Sprint,
+  type SprintContext,
   type SprintRepo,
   type SprintState,
   type SprintWarning,
 } from './sprint-model.js';
-import type {
-  BacklogFilters,
-  GetTaskResult,
-  SprintTaskItem,
-  TaskDetail,
-  TaskReadService,
-} from './tasks-read.js';
+import type { BacklogFilters } from './backlog-items.js';
+import type { GetTaskResult, SprintTaskItem, TaskDetail, TaskReadService } from './tasks-read.js';
 import type { CreateTaskRequest, CreateTaskResult, TaskWriteService } from './tasks-write.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -267,18 +266,18 @@ export interface SprintServiceOptions {
   readonly now?: () => string;
   /** IANA time zone of the dates KanbAI writes. The system time zone when left out. */
   readonly timeZone?: string;
-  /** Tasks read at the same time. Default `DEFAULT_READ_CONCURRENCY`. */
-  readonly concurrency?: number;
 }
 
 /**
  * Sprints: discovery from the `Sprint <N>` milestones of the followed repositories, the start of
- * a sprint, the addition of a task to the active sprint, the closing (`SprintClosing`), and the
- * capacity history and meeting report (`SprintReports`).
+ * a sprint, the addition of a task to the active sprint, the closing (`SprintClosing`), the check
+ * of a closed sprint (`SprintConsistency`), and the capacity history and meeting report
+ * (`SprintReports`).
  * Business refusals are returned, forge errors thrown. Every write re-reads the tasks from the
  * forge first: a preview is never trusted.
  */
-export interface SprintService extends SprintClosing, SprintReports, SprintTimeReports {
+export interface SprintService
+  extends SprintClosing, SprintConsistency, SprintReports, SprintTimeReports {
   /** Every sprint of the followed repositories, grouped by number. */
   listSprints(): Promise<ListSprintsResult>;
   /**
@@ -340,25 +339,16 @@ export interface SprintService extends SprintClosing, SprintReports, SprintTimeR
   removeFromNextSprint(ref: TaskRef): Promise<NextSprintResult>;
 }
 
-interface SprintsRead {
-  /** Team of the user, whose sprints these are. */
-  readonly team: string | null;
-  readonly sprints: readonly Sprint[];
-  readonly warnings: readonly SprintWarning[];
-  readonly repoWarnings: readonly RepoWarning[];
+interface SprintsRead extends ClosingSprintsRead {
   /** First error of a repository whose milestones could not be read. */
   readonly error: unknown;
-  /** The followed repositories, in the order of the configuration. */
-  readonly repos: readonly RepoRef[];
-  /** Milestones by repository key. */
-  readonly milestones: ReadonlyMap<string, readonly ForgeMilestone[]>;
 }
 
 export function createSprintService(options: SprintServiceOptions): SprintService {
   const { config, repositories, forgeProvider, taskReads } = options;
   const now = options.now ?? (() => new Date().toISOString());
   const today = (): string => localDate(now(), options.timeZone);
-  const limit = createLimiter(options.concurrency ?? DEFAULT_READ_CONCURRENCY);
+  const limit = createLimiter(DEFAULT_READ_CONCURRENCY);
   const clientOf = (repo: RepoRef): ForgeClient => forgeProvider(repo.forge, repo.host);
 
   /** `cached`: reuse the milestones the task reads keep (Kanban, sprint of a task). */
@@ -425,13 +415,16 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
     return read;
   };
 
-  const reports = createSprintReports({
+  const context: SprintContext = {
     readSprints,
     readAllSprints,
     clientOf,
     limit,
-    localDateOf: (timestamp) => localDate(timestamp, options.timeZone),
-  });
+    now,
+    today,
+    timeZone: options.timeZone,
+  };
+  const reports = createSprintReports(context);
   const capacity: CapacitySource = options.capacity ?? reports;
 
   /**
@@ -574,36 +567,13 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
     return { ok: true, team, label, ...read };
   };
 
-  const sprintStart = createSprintStart({
-    readAllSprints,
-    inspect,
-    capacity,
-    clientOf,
-    limit,
-    today,
-    taskReads,
-  });
-  const closing = createSprintClosing({
-    readSprints,
-    readAllSprints,
-    clientOf,
-    attachedLately: (repo, sprint) => taskReads.attachedLately(repo, sprint),
-    today,
-    now,
-    timeZone: options.timeZone,
-    limit,
-    invalidate: (repo) => taskReads.invalidate(repo),
-  });
-  const time = createSprintTimeReports({
-    readSprints,
-    clientOf,
-    limit,
-    now,
-    timeZone: options.timeZone,
-  });
+  const sprintStart = createSprintStart({ ...context, inspect, capacity, taskReads });
+  const closing = createSprintClosing({ ...context, taskReads });
+  const time = createSprintTimeReports(context);
 
   return {
     ...closing,
+    ...createSprintConsistency(context),
     ...reports,
     ...time,
 
@@ -626,7 +596,7 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
       return {
         ok: true,
         activeSprint,
-        inActiveSprint: activeSprint !== null && isInSprint(found.task, activeSprint),
+        inActiveSprint: activeSprint !== null && found.task.milestone === activeSprint.name,
         warnings: read.repoWarnings,
       };
     },
@@ -684,12 +654,10 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
       const title = sprintMilestoneTitle(sprint, team);
 
       const attached = issue.milestone === title;
-      const records = sprintRecordsOf(
-        await client.listComments(repo.path, issue.number),
-        sprint,
-        team,
-      );
-      const wasInSprint = records.start !== null || records.added !== null;
+      const wasInSprint = await hasSprintComment(client, repo, issue.number, sprint, team, [
+        'start',
+        'added',
+      ]);
       if (attached && wasInSprint) {
         return refusal('already-in-sprint', `${name} is already in ${title}.`, {
           task,
@@ -705,16 +673,10 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
           { task },
         );
       }
-      const existing = sprints.milestones.get(repoKey(repo)) ?? [];
-      const milestone = existing.find((candidate) => candidate.title === title);
-      if (milestone?.state === 'closed') {
-        return refusal(
-          'sprint-milestone-closed',
-          `The ${title} milestone of ${describeRepo(repo)} is closed. Reopen it on the forge to add tasks to it.`,
-          { repo, sprint },
-        );
-      }
+      const closed = closedMilestoneRefusal(sprints, repo, sprint, 'add tasks to it');
+      if (closed !== null) return closed;
 
+      const existing = sprints.milestones.get(repoKey(repo)) ?? [];
       return attach(inspected, active, team, existing, { restore: wasInSprint });
     },
     async removeFromActiveSprint(ref) {
@@ -734,16 +696,8 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
       if (issue.milestone !== title) {
         return refusal('not-in-sprint', `${name} is not in ${title}.`, { task, sprint });
       }
-      const milestone = sprints.milestones
-        .get(repoKey(repo))
-        ?.find((candidate) => candidate.title === title);
-      if (milestone?.state === 'closed') {
-        return refusal(
-          'sprint-milestone-closed',
-          `The ${title} milestone of ${describeRepo(repo)} is closed. Reopen it on the forge to change its tasks.`,
-          { repo, sprint },
-        );
-      }
+      const closed = closedMilestoneRefusal(sprints, repo, sprint, 'change its tasks');
+      if (closed !== null) return closed;
       // The comment first: when detaching then fails, the task is still in the sprint, and
       // removing it again finishes the job.
       await client.createComment(
@@ -845,16 +799,8 @@ export function createSprintService(options: SprintServiceOptions): SprintServic
             );
           }
         }
-        const milestone = sprints.milestones
-          .get(repoKey(repo))
-          ?.find((candidate) => candidate.title === title);
-        if (milestone?.state === 'closed') {
-          return refusal(
-            'sprint-milestone-closed',
-            `The ${title} milestone of ${describeRepo(repo)} is closed. Reopen it on the forge to add tasks to it.`,
-            { repo, sprint },
-          );
-        }
+        const closed = closedMilestoneRefusal(sprints, repo, sprint, 'add tasks to it');
+        if (closed !== null) return closed;
       }
 
       const created = await options.taskWrites.createTask(request);
@@ -920,6 +866,28 @@ function otherTeamRefusal(
   return null;
 }
 
+/**
+ * The refusal of a write on the tasks of a sprint whose milestone is closed in `repo`. `action`
+ * says what reopening it allows (`add tasks to it`). Null when the milestone is not closed.
+ */
+function closedMilestoneRefusal(
+  sprints: Pick<SprintsRead, 'team' | 'milestones'>,
+  repo: RepoRef,
+  sprint: number,
+  action: string,
+): Refusal<'sprint-milestone-closed', { readonly repo: RepoRef; readonly sprint: number }> | null {
+  const title = sprintMilestoneTitle(sprint, sprints.team);
+  const milestone = sprints.milestones
+    .get(repoKey(repo))
+    ?.find((candidate) => candidate.title === title);
+  if (milestone?.state !== 'closed') return null;
+  return refusal(
+    'sprint-milestone-closed',
+    `The ${title} milestone of ${describeRepo(repo)} is closed. Reopen it on the forge to ${action}.`,
+    { repo, sprint },
+  );
+}
+
 function toSprintRepo(repo: RepoRef, milestone: ForgeMilestone): SprintRepo {
   const parsed = parseMilestoneDescription(milestone.description);
   return {
@@ -973,12 +941,4 @@ function sprintWarnings(sprints: readonly Sprint[]): SprintWarning[] {
     });
   }
   return warnings;
-}
-
-/** Whether a task is attached to the milestone of `sprint` (`Sprint <N>`, of its team). */
-export function isInSprint(
-  task: { readonly milestone: string | null },
-  sprint: Pick<Sprint, 'name'>,
-): boolean {
-  return task.milestone === sprint.name;
 }

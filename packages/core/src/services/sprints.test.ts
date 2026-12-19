@@ -1238,6 +1238,9 @@ describe('addToActiveSprint', () => {
     expect(await service.addToActiveSprint(task(WEB, 1))).toMatchObject({
       ok: false,
       code: 'sprint-milestone-closed',
+      message:
+        'The Sprint 2 milestone of github.com/acme/web is closed. Reopen it on the forge to add tasks to it.',
+      details: { repo: WEB, sprint: 2 },
     });
   });
 });
@@ -1360,6 +1363,9 @@ describe('removeFromActiveSprint', () => {
     });
     expect(await service.removeFromActiveSprint(task(WEB, 1))).toMatchObject({
       code: 'sprint-milestone-closed',
+      message:
+        'The Sprint 2 milestone of github.com/acme/web is closed. Reopen it on the forge to change its tasks.',
+      details: { repo: WEB, sprint: 2 },
     });
     expect(await github.listComments('acme/web', 1)).toHaveLength(0);
   });
@@ -1580,6 +1586,9 @@ describe('createInActiveSprint', () => {
     expect(await service.createInActiveSprint(newBugfix(WEB, 3))).toMatchObject({
       ok: false,
       code: 'sprint-milestone-closed',
+      message:
+        'The Sprint 2 milestone of github.com/acme/web is closed. Reopen it on the forge to add tasks to it.',
+      details: { repo: WEB, sprint: 2 },
     });
     // The refusals of the creation itself are returned as they are.
     expect(

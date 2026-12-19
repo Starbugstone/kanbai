@@ -11,11 +11,13 @@ import {
   type SprintClosingValues,
 } from '../domain/sprint-records.js';
 import type { SprintTaskStatus } from '../domain/status.js';
+import { SP_TOLERANCE } from '../domain/story-points.js';
 import { deriveTask, sameLogin } from '../domain/task.js';
+import { localDate } from '../domain/time-tracking.js';
 import type { IssueSnapshot, RepoRef, Status, StoryPoints, TaskRef } from '../domain/types.js';
 import { ForgeNotFoundError } from '../forge/errors.js';
-import type { ForgeClient, ForgeComment, ForgeMilestone } from '../forge/forge-client.js';
-import { describeRepo, errorMessage, sameRepo, type Refusal, type RepoWarning } from './common.js';
+import type { ForgeComment } from '../forge/forge-client.js';
+import { describeRepo, errorMessage, sameRepo, type RepoWarning } from './common.js';
 import {
   closingValuesOf,
   findSprintMilestone,
@@ -24,8 +26,11 @@ import {
   type TaskSprintRecords,
 } from './sprint-history.js';
 import {
+  findSprint,
   sprintMilestoneTitle,
   type ClosingSprintsRead,
+  type SprintContext,
+  type SprintNotFoundRefusal,
   type Sprint,
   type SprintRepo,
   type SprintState,
@@ -37,9 +42,6 @@ export const CAPACITY_HISTORY_LENGTH = 4;
 
 /** Relative deviation from the average capacity above which starting a sprint needs a confirmation. */
 export const CAPACITY_DEVIATION_THRESHOLD = 0.1;
-
-/** Tolerance of story points comparisons, so that `0.1 + 0.2` equals `0.3`. */
-const SP_TOLERANCE = 1e-9;
 
 // ---------------------------------------------------------------------------------------------
 // Pure rules
@@ -223,7 +225,7 @@ export type MeetingReportResult =
       /** Repositories that could not be read. Their rows are missing. */
       readonly repoWarnings: readonly RepoWarning[];
     }
-  | Refusal<'sprint-not-found', { readonly sprint: number }>;
+  | SprintNotFoundRefusal;
 
 /** Story points totals of a sprint, summed over its meeting report rows. */
 export interface SprintTotals {
@@ -273,16 +275,10 @@ export function sprintTotals(
 // ---------------------------------------------------------------------------------------------
 // Service part
 
-export interface SprintReportsContext {
-  /** Reads the sprints; throws when a repository cannot be read. */
-  readonly readAllSprints: () => Promise<ClosingSprintsRead>;
-  /** Reads the sprints, reporting unreadable repositories as warnings. */
-  readonly readSprints: () => Promise<ClosingSprintsRead>;
-  readonly clientOf: (repo: RepoRef) => ForgeClient;
-  readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
-  /** Local date (`YYYY-MM-DD`) of an ISO 8601 timestamp. */
-  readonly localDateOf: (timestamp: string) => string;
-}
+export type SprintReportsContext = Pick<
+  SprintContext,
+  'readSprints' | 'readAllSprints' | 'clientOf' | 'limit' | 'timeZone'
+>;
 
 export interface SprintReports {
   /**
@@ -329,12 +325,12 @@ export function createSprintReports(context: SprintReportsContext): SprintReport
    * the milestone is fetched by number.
    */
   const readSprintRepo = async (
+    milestones: ClosingSprintsRead['milestones'],
+    { number: sprint, team }: Sprint,
     repo: RepoRef,
-    sprint: number,
-    team: string | null,
-    milestone: ForgeMilestone | undefined,
     fetchMissing: boolean,
   ): Promise<SprintRepoRead> => {
+    const milestone = findSprintMilestone(milestones, repo, sprint, team);
     const client = clientOf(repo);
     const title = sprintMilestoneTitle(sprint, team);
     const warnings: ReportWarning[] = [];
@@ -445,20 +441,14 @@ export function createSprintReports(context: SprintReportsContext): SprintReport
     repos: readonly SprintRepo[],
     repoWarnings: RepoWarning[],
   ): Promise<({ rows: BuiltRow[]; warnings: readonly ReportWarning[] } | null)[]> => {
-    const { number, team, name } = sprint;
+    const { name } = sprint;
     return Promise.all(
       repos.map(async (sprintRepo) => {
         const { repo } = sprintRepo;
         try {
-          const repoRead = await readSprintRepo(
-            repo,
-            number,
-            team,
-            findSprintMilestone(read.milestones, repo, number, team),
-            true,
-          );
+          const repoRead = await readSprintRepo(read.milestones, sprint, repo, true);
           return {
-            rows: repoRead.tasks.map((task) => reportRow(task, sprintRepo, context.localDateOf)),
+            rows: repoRead.tasks.map((task) => reportRow(task, sprintRepo, context.timeZone)),
             warnings: repoRead.warnings,
           };
         } catch (error) {
@@ -499,15 +489,7 @@ export function createSprintReports(context: SprintReportsContext): SprintReport
       const perSprint = await Promise.all(
         closed.map(async (sprint) => {
           const repoReads = await Promise.all(
-            sprint.repos.map(({ repo }) =>
-              readSprintRepo(
-                repo,
-                sprint.number,
-                sprint.team,
-                findSprintMilestone(read.milestones, repo, sprint.number, sprint.team),
-                false,
-              ),
-            ),
+            sprint.repos.map(({ repo }) => readSprintRepo(read.milestones, sprint, repo, false)),
           );
           let plannedDoneSp = 0;
           let notPlannedDoneSp = 0;
@@ -536,15 +518,9 @@ export function createSprintReports(context: SprintReportsContext): SprintReport
 
     async meetingReport(number, filters = {}) {
       const read = await context.readSprints();
-      const sprint = read.sprints.find((candidate) => candidate.number === number);
-      if (sprint === undefined) {
-        return {
-          ok: false,
-          code: 'sprint-not-found',
-          message: `No followed repository has a ${sprintMilestoneTitle(number, read.team)} milestone.`,
-          details: { sprint: number },
-        };
-      }
+      const found = findSprint(read, number);
+      if (!found.ok) return found;
+      const { sprint } = found;
       const repoWarnings = [...read.repoWarnings];
       const repos = sprint.repos.filter(
         ({ repo }) => filters.repo === undefined || sameRepo(repo, filters.repo),
@@ -585,7 +561,7 @@ interface BuiltRow {
 function reportRow(
   task: SprintTaskRead,
   sprintRepo: SprintRepo,
-  localDateOf: (timestamp: string) => string,
+  timeZone: string | undefined,
 ): BuiltRow {
   const facts = task.issue === null ? null : deriveTask(task.issue, []);
   const { closing } = task;
@@ -608,7 +584,7 @@ function reportRow(
   for (const comment of task.comments) {
     const event = parseTaskEventComment(comment.body);
     if (event === null) continue;
-    const day = localDateOf(comment.createdAt);
+    const day = localDate(comment.createdAt, timeZone);
     if ((from !== null && day < from) || (until !== null && day > until)) continue;
     if (event.kind === 'blocked' && event.reason !== null) {
       comments.push({ kind: 'blocked', text: event.reason, createdAt: comment.createdAt });

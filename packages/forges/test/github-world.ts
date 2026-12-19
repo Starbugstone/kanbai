@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createGitHubForge } from '../src/github/index.js';
+import { createGitHubClient } from '../src/github/client.js';
 import { fixtureFetch, instantSleep, interactionsOf, type Interaction } from './fixture-fetch.js';
 
 /** The recorded GitHub responses for the forge contract world. */
@@ -18,9 +18,9 @@ export const TEST_TOKEN = 'ghp_test-token-never-in-messages';
 export function githubForgeWith(extra: readonly Interaction[] = []) {
   const mock = fixtureFetch([...extra, ...githubWorld]);
   const waits: number[] = [];
-  const client = createGitHubForge({
+  const client = createGitHubClient({
     host: 'github.com',
-    token: TEST_TOKEN,
+    token: () => Promise.resolve(TEST_TOKEN),
     fetch: mock.fetch,
     retry: { sleep: instantSleep(waits) },
   });

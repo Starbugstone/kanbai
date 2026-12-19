@@ -17,7 +17,8 @@ import {
   type TaskBody,
   type TaskStatus,
 } from '../task/task.js';
-import { shortRef, type ClosingTask } from './closing.js';
+import type { ClosingTask } from './closing.js';
+import { shortRef } from './sprints.js';
 
 /**
  * Status of a task in the closing form, changed on the forge at once with the workflow actions:

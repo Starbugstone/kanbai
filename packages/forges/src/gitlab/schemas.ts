@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cursorPage, page } from '../graphql-batch.js';
 
 /*
  * The fields KanbAI reads from GitLab REST API v4 responses. Objects are not strict: GitLab
@@ -79,7 +80,6 @@ export const labelEventSchema = z.object({
   label: z.object({ name: z.string() }).nullish(),
   action: z.enum(['add', 'remove']),
 });
-export type GitLabLabelEvent = z.infer<typeof labelEventSchema>;
 
 export const stateEventSchema = z.object({
   user: userSchema.nullish(),
@@ -143,20 +143,6 @@ export const mergeRequestApprovalsSchema = z.object({
 // ---------------------------------------------------------------------------------------------
 // GraphQL bundle reads of the task screens (`GITLAB_BATCH_SHAPES`, `GITLAB_TASK_BUNDLE_QUERY`)
 
-/** A page of a connection: `hasNextPage` tells that the list goes on, to read over REST. */
-const glPage = <T extends z.ZodType>(node: T) =>
-  z.object({
-    pageInfo: z.object({ hasNextPage: z.boolean() }),
-    nodes: z.array(node),
-  });
-
-/** A page of a connection read on by cursor (`endCursor`) when it has a next page. */
-const glCursorPage = <T extends z.ZodType>(node: T) =>
-  z.object({
-    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullish() }),
-    nodes: z.array(node),
-  });
-
 const glGqlMilestoneSchema = z.object({
   title: z.string(),
   state: z.enum(['active', 'closed']),
@@ -197,8 +183,8 @@ const glGqlIssueSchema = z.object({
   author: z.object({ username: z.string() }),
   /** `groupMilestone` is true for a milestone of a parent group. */
   milestone: z.object({ title: z.string(), groupMilestone: z.boolean() }).nullish(),
-  labels: glPage(z.object({ title: z.string() })),
-  assignees: glPage(
+  labels: page(z.object({ title: z.string() })),
+  assignees: page(
     z.object({
       username: z.string(),
       name: z.string().nullish(),
@@ -208,7 +194,7 @@ const glGqlIssueSchema = z.object({
 });
 export type GitLabGqlIssue = z.output<typeof glGqlIssueSchema>;
 
-const glGqlIssueWithNotesSchema = glGqlIssueSchema.extend({ notes: glPage(glGqlNoteSchema) });
+const glGqlIssueWithNotesSchema = glGqlIssueSchema.extend({ notes: page(glGqlNoteSchema) });
 
 const glGqlProjectShape = {
   id: z.string(),
@@ -220,10 +206,10 @@ const glGqlProjectShape = {
       blobs: z.object({ nodes: z.array(z.object({ rawBlob: z.string().nullish() })) }).nullish(),
     })
     .nullish(),
-  labels: glPage(
+  labels: page(
     z.object({ title: z.string(), color: z.string(), description: z.string().nullish() }),
   ).optional(),
-  milestones: glPage(glGqlMilestoneSchema).optional(),
+  milestones: page(glGqlMilestoneSchema).optional(),
 };
 
 export const glGqlRulesProjectSchema = z.object(glGqlProjectShape);
@@ -231,32 +217,32 @@ export type GitLabGqlProject = z.output<typeof glGqlRulesProjectSchema>;
 
 export const glGqlTaskProjectSchema = z.object({
   ...glGqlProjectShape,
-  milestones: glPage(glGqlMilestoneSchema),
+  milestones: page(glGqlMilestoneSchema),
   issue: glGqlIssueWithNotesSchema.nullable(),
 });
 
 export const glGqlBacklogProjectSchema = z.object({
   ...glGqlProjectShape,
-  openIssues: glCursorPage(glGqlIssueSchema),
+  openIssues: cursorPage(glGqlIssueSchema),
 });
 
 /** A next page of the open issues of a backlog bundle (`GITLAB_OPEN_ISSUES_PAGE_QUERY`). */
 export const glGqlOpenIssuesPageSchema = z.object({
-  project: z.object({ issues: glCursorPage(glGqlIssueSchema) }).nullable(),
+  project: z.object({ issues: cursorPage(glGqlIssueSchema) }).nullable(),
 });
 
 export const glGqlSprintBoardProjectSchema = z.object({
   ...glGqlProjectShape,
-  milestones: glPage(glGqlMilestoneSchema),
+  milestones: page(glGqlMilestoneSchema),
 });
 
 export const glGqlSprintIssuesProjectSchema = z.object({
   id: z.string(),
-  issues: glPage(glGqlIssueWithNotesSchema),
+  issues: page(glGqlIssueWithNotesSchema),
 });
 
 export const glGqlMilestonesProjectSchema = z.object({
-  milestones: glPage(glGqlMilestoneSchema),
+  milestones: page(glGqlMilestoneSchema),
 });
 
 // ---------------------------------------------------------------------------------------------

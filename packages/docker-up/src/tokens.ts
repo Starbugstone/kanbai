@@ -1,5 +1,5 @@
 import type { ForgeKind, UserConfig } from '@kanbai/core';
-import { ForgeAuthError, normalizeHost, tokenEnvVarName, type TokenProvider } from '@kanbai/forges';
+import { TokenError, normalizeHost, tokenEnvVarName, type TokenProvider } from '@kanbai/forges';
 
 export interface ForgeTokens {
   readonly variables: ReadonlyMap<string, string>;
@@ -35,7 +35,7 @@ export async function collectForgeTokens(
     try {
       variables.set(name, await provider.getToken(forge, host));
     } catch (error) {
-      if (!(error instanceof ForgeAuthError)) throw error;
+      if (!(error instanceof TokenError)) throw error;
       if (followed) warnings.push(error.message);
     }
   }

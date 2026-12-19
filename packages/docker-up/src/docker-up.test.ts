@@ -16,6 +16,22 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+// The harness runs on the host's platform, since `home` is a real folder of this machine. The
+// rules of each platform, on paths of the other, are in `config-dir.test.ts`.
+const WINDOWS = process.platform === 'win32';
+
+/** The environment that puts the user's configuration folders under `folder`. */
+function configHomeEnv(folder: string): Record<string, string> {
+  return WINDOWS ? { APPDATA: folder } : { XDG_CONFIG_HOME: folder };
+}
+
+/** Where KanbAI keeps its configuration with neither `XDG_CONFIG_HOME` nor `APPDATA` set. */
+function defaultConfigDir(): string {
+  return WINDOWS
+    ? path.join(home, 'AppData', 'Roaming', 'kanbai')
+    : path.join(home, '.config', 'kanbai');
+}
+
 function harness(env: Record<string, string>, tokens: Record<string, string> = {}) {
   const output: string[] = [];
   const runs: { args: readonly string[]; env: Record<string, string | undefined> }[] = [];
@@ -27,7 +43,7 @@ function harness(env: Record<string, string>, tokens: Record<string, string> = {
   });
   const runtime: DockerUpRuntime = {
     env: { HOME: home, ...env },
-    platform: 'linux',
+    platform: process.platform,
     homeDir: home,
     networkInterfaces: () => ({
       eth0: [
@@ -41,7 +57,8 @@ function harness(env: Record<string, string>, tokens: Record<string, string> = {
         },
       ],
     }),
-    windowsLanAddress: () => Promise.resolve(null),
+    // Windows gives one address, read through PowerShell; elsewhere the interfaces above.
+    windowsLanAddress: () => Promise.resolve(WINDOWS ? '192.168.1.20' : null),
     tokenProvider: { getToken, clearCache: () => undefined },
     docker: (args, dockerEnv) => {
       runs.push({ args, env: dockerEnv });
@@ -75,10 +92,10 @@ describe('dockerUp', () => {
   it('starts compose with the tokens in its environment and only their names on disk', async () => {
     const configDir = path.join(home, '.cfg', 'kanbai');
     await followRepos(configDir);
-    const { runtime, options, runs, output } = harness(
-      { XDG_CONFIG_HOME: path.join(home, '.cfg') },
-      { 'github.com': GITHUB_TOKEN, 'gitlab.example.com': GITLAB_TOKEN },
-    );
+    const { runtime, options, runs, output } = harness(configHomeEnv(path.join(home, '.cfg')), {
+      'github.com': GITHUB_TOKEN,
+      'gitlab.example.com': GITLAB_TOKEN,
+    });
 
     await expect(dockerUp(options, runtime)).resolves.toBe(0);
 
@@ -159,7 +176,7 @@ describe('dockerUp', () => {
     await dockerUp(options, runtime);
 
     expect(getToken).not.toHaveBeenCalled();
-    expect(runs[0]?.env.KANBAI_CONFIG_DIR).toBe(path.join(home, '.config', 'kanbai'));
+    expect(runs[0]?.env.KANBAI_CONFIG_DIR).toBe(defaultConfigDir());
     await expect(
       readFile(path.join(options.stateDir, 'compose.tokens.yaml'), 'utf8'),
     ).resolves.toBe(`${JSON.stringify({ services: { kanbai: { environment: [] } } }, null, 2)}\n`);
@@ -169,6 +186,9 @@ describe('dockerUp', () => {
     const { runtime, options, runs, getToken } = harness({ KANBAI_FORGE: 'real' });
     const ambiguous: DockerUpRuntime = {
       ...runtime,
+      // Only the interfaces of Linux and macOS can give several addresses. The address is
+      // resolved before any file is read, so the posix paths of `home` do not matter here.
+      platform: 'linux',
       networkInterfaces: () => ({
         ...runtime.networkInterfaces(),
         wlan0: [

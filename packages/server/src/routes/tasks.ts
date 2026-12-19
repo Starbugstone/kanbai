@@ -1,59 +1,62 @@
-import type { CreateTaskRequest, TaskRef, TaskWritten } from '@kanbai/core';
+import {
+  successBody,
+  unwrap,
+  type CreateTaskRequest,
+  type TaskRef,
+  type TaskWritten,
+} from '@kanbai/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Services } from '@kanbai/forges';
 import { validate } from '../validation.js';
-import { followedRepo, successBody, TASK, taskParam, unwrap } from './shared.js';
+import { followedRepo, repoHostPath, TASK, taskParam } from './shared.js';
 
 type TaskParam = z.output<typeof taskParam>;
 
 /** Body of a task creation, `POST /api/tasks` and `POST /api/sprints/active/tasks/new`. */
 export const createBody = z.strictObject({
-  repo: z.strictObject({ host: z.string().min(1), path: z.string().min(1) }),
+  repo: repoHostPath,
   title: z.string(),
   type: z.string(),
-  /** `critical`, `high`, `normal` or `low`. Default `normal`. */
-  priority: z.string().optional(),
-  description: z.string().optional(),
+  /**
+   * `critical`, `high`, `normal` or `low`. Default `normal`. The service refuses another value
+   * with `invalid-priority`.
+   */
+  priority: z.string().exactOptional(),
+  description: z.string().exactOptional(),
   /** Optional: without criteria, the issue gets no Definition of Done section. */
-  definitionOfDone: z.array(z.string()).optional(),
-  storyPoints: z.number().optional(),
+  definitionOfDone: z.array(z.string()).exactOptional(),
+  storyPoints: z.number().exactOptional(),
   /** Team key of the repository's `.kanbai.yaml`. Default: the user's team when declared there. */
-  team: z.string().optional(),
+  team: z.string().exactOptional(),
   /** Login of the single assignee. Default: nobody. */
-  assignee: z.string().optional(),
+  assignee: z.string().exactOptional(),
 });
 
 /** The service request of a creation body, on the followed repository it names. */
 export async function createRequest(
   services: Services,
-  body: z.output<typeof createBody>,
+  { repo, definitionOfDone, ...body }: z.output<typeof createBody>,
 ): Promise<CreateTaskRequest> {
   return {
-    repo: await followedRepo(services, body.repo.host, body.repo.path),
-    title: body.title,
-    type: body.type,
-    definitionOfDone: body.definitionOfDone ?? [],
-    ...(body.priority === undefined ? {} : { priority: body.priority }),
-    ...(body.description === undefined ? {} : { description: body.description }),
-    ...(body.storyPoints === undefined ? {} : { storyPoints: body.storyPoints }),
-    ...(body.team === undefined ? {} : { team: body.team }),
-    ...(body.assignee === undefined ? {} : { assignee: body.assignee }),
+    repo: await followedRepo(services, repo.host, repo.path),
+    ...body,
+    definitionOfDone: definitionOfDone ?? [],
   };
 }
 
 const contentBody = z.strictObject({
-  title: z.string().optional(),
-  description: z.string().optional(),
-  definitionOfDone: z.array(z.string()).optional(),
+  title: z.string().exactOptional(),
+  description: z.string().exactOptional(),
+  definitionOfDone: z.array(z.string()).exactOptional(),
   /** The content the edit started from: a field changed on the forge since then is refused. */
   base: z
     .strictObject({
-      title: z.string().optional(),
-      description: z.string().optional(),
-      definitionOfDone: z.string().nullable().optional(),
+      title: z.string().exactOptional(),
+      description: z.string().exactOptional(),
+      definitionOfDone: z.string().nullable().exactOptional(),
     })
-    .optional(),
+    .exactOptional(),
 });
 
 const typeBody = z.strictObject({ type: z.string() });
@@ -61,8 +64,8 @@ const teamBody = z.strictObject({ team: z.string() });
 const priorityBody = z.strictObject({ priority: z.string() });
 const storyPointsBody = z.strictObject({ storyPoints: z.number().nullable() });
 const startBody = z.strictObject({
-  takeOver: z.boolean().optional(),
-  keepAssignee: z.boolean().optional(),
+  takeOver: z.boolean().exactOptional(),
+  keepAssignee: z.boolean().exactOptional(),
 });
 const assignBody = z.strictObject({ login: z.string().nullable() });
 const reasonBody = z.strictObject({ reason: z.string() });
@@ -86,8 +89,7 @@ export function taskRoutes(services: Services) {
     new Hono()
       .post('/', validate('json', createBody), async (c) => {
         const request = await createRequest(services, c.req.valid('json'));
-        const result = await taskWrites.createTask(request);
-        return c.json(written(unwrap(result)), 201);
+        return c.json(written(unwrap(await taskWrites.createTask(request))), 201);
       })
       .get(
         TASK,
@@ -126,28 +128,7 @@ export function taskRoutes(services: Services) {
       })
       .patch(TASK, validate('param', taskParam), validate('json', contentBody), async (c) => {
         const ref = await taskRef(c.req.valid('param'));
-        const body = c.req.valid('json');
-        const result = await taskWrites.updateContent(ref, {
-          ...(body.title === undefined ? {} : { title: body.title }),
-          ...(body.description === undefined ? {} : { description: body.description }),
-          ...(body.definitionOfDone === undefined
-            ? {}
-            : { definitionOfDone: body.definitionOfDone }),
-          ...(body.base === undefined
-            ? {}
-            : {
-                base: {
-                  ...(body.base.title === undefined ? {} : { title: body.base.title }),
-                  ...(body.base.description === undefined
-                    ? {}
-                    : { description: body.base.description }),
-                  ...(body.base.definitionOfDone === undefined
-                    ? {}
-                    : { definitionOfDone: body.base.definitionOfDone }),
-                },
-              }),
-        });
-        return c.json(written(unwrap(result)));
+        return c.json(written(unwrap(await taskWrites.updateContent(ref, c.req.valid('json')))));
       })
       .put(`${TASK}/type`, validate('param', taskParam), validate('json', typeBody), async (c) => {
         const ref = await taskRef(c.req.valid('param'));
@@ -186,11 +167,7 @@ export function taskRoutes(services: Services) {
         validate('json', startBody),
         async (c) => {
           const ref = await taskRef(c.req.valid('param'));
-          const { takeOver, keepAssignee } = c.req.valid('json');
-          const options = {
-            ...(takeOver === undefined ? {} : { takeOver }),
-            ...(keepAssignee === undefined ? {} : { keepAssignee }),
-          };
+          const options = c.req.valid('json');
           return c.json(written(unwrap(await taskWorkflow.start(ref, options))));
         },
       )

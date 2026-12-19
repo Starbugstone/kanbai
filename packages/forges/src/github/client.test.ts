@@ -9,7 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fixtureFetch, type Interaction } from '../../test/fixture-fetch.js';
 import { githubForgeWith, githubWorld, TEST_TOKEN } from '../../test/github-world.js';
-import { createGitHubForge } from './github-forge.js';
+import { createGitHubClient } from './client.js';
 
 const REPO = 'acme/api';
 const R = '/repos/acme/api';
@@ -55,7 +55,7 @@ describe('GitHub adapter requests', () => {
   it('reads the token before every request, so a provider can refresh it', async () => {
     const tokens = ['first', 'second'];
     const mock = fixtureFetch(githubWorld);
-    const client = createGitHubForge({
+    const client = createGitHubClient({
       host: 'github.com',
       token: () => Promise.resolve(tokens.shift() ?? 'none'),
       fetch: mock.fetch,
@@ -82,7 +82,11 @@ describe('GitHub adapter requests', () => {
       })),
       'https://ghe.example.com',
     );
-    const client = createGitHubForge({ host: 'GHE.example.com/', token: 't', fetch: mock.fetch });
+    const client = createGitHubClient({
+      host: 'GHE.example.com/',
+      token: () => Promise.resolve('t'),
+      fetch: mock.fetch,
+    });
     expect(client.host).toBe('ghe.example.com');
     await client.getCurrentUser();
     await client.listLabelEvents(REPO, 2);
@@ -143,16 +147,6 @@ describe('GitHub adapter issue listing', () => {
     expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
     // Nor are its comments read as those of an issue.
     await expect(client.listComments(REPO, 5)).rejects.toBeInstanceOf(ForgeNotFoundError);
-  });
-
-  it('sends no write to a pull request, though GitHub would accept it', async () => {
-    // The world records alice's comment on pull request #3, and answers its edit: only the
-    // adapter's own check keeps it.
-    const { client, requests } = githubForgeWith();
-    await expect(client.updateComment(REPO, '70005', 'x')).rejects.toBeInstanceOf(
-      ForgeNotFoundError,
-    );
-    expect(requests.filter((request) => request.method !== 'GET')).toEqual([]);
   });
 
   it('maps an issue to a snapshot', async () => {
@@ -369,9 +363,9 @@ describe('GitHub adapter errors', () => {
   });
 
   it('maps a network failure to ForgeError without status', async () => {
-    const client = createGitHubForge({
+    const client = createGitHubClient({
       host: 'github.com',
-      token: TEST_TOKEN,
+      token: () => Promise.resolve(TEST_TOKEN),
       fetch: () => Promise.reject(new TypeError('fetch failed')),
     });
     const error = await rejection(client.getCurrentUser());
@@ -570,9 +564,9 @@ describe('GitHub adapter milestones', () => {
       get(`${R}/issues?milestone=3&state=all&per_page=100`, 200, []),
       ...githubWorld,
     ]);
-    const client = createGitHubForge({
+    const client = createGitHubClient({
       host: 'github.com',
-      token: TEST_TOKEN,
+      token: () => Promise.resolve(TEST_TOKEN),
       fetch: (input, init) => {
         if (input.includes('/milestones?')) {
           loads += 1;
@@ -766,14 +760,6 @@ describe('GitHub adapter labels and comments', () => {
   it('sends nothing when adding no label', async () => {
     const { client, requests } = githubForgeWith();
     await client.addLabels(REPO, 1, []);
-    expect(requests).toEqual([]);
-  });
-
-  it('refuses a comment id that is not a GitHub id without a request', async () => {
-    const { client, requests } = githubForgeWith();
-    await expect(client.updateComment(REPO, 'note-12', 'x')).rejects.toBeInstanceOf(
-      ForgeNotFoundError,
-    );
     expect(requests).toEqual([]);
   });
 

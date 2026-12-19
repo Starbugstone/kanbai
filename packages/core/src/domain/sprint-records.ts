@@ -218,6 +218,12 @@ function readSprintHeader(line: string): (SprintId & { readonly kind: SprintHead
   return { sprint, team: match[2] ?? null, kind };
 }
 
+/** Whether a generated text starts with the header of a sprint closing comment. */
+export function isClosingComment(text: string): boolean {
+  const split = splitHeader(normalizeNewlines(text));
+  return split !== null && readSprintHeader(split.header)?.kind === 'closing';
+}
+
 function eventHeader(
   name: 'Blocked' | 'Unblocked' | 'Abandoned' | 'Estimate carried over',
 ): string {
@@ -595,8 +601,21 @@ export function parseMilestoneDescription(text: string): ParsedMilestoneDescript
     .join('\n');
   const startedOn = STARTED_ON.exec(prose)?.[1];
   const closedOn = CLOSED_ON.exec(prose)?.[1];
-  const summary = readSummary(raw);
-  const time = readTime(raw);
+  const summary = readSection(raw, 'summary', SUMMARY_COLUMNS, (id, rows): MilestoneSummary => ({
+    kind: 'summary',
+    ...id,
+    rows: rows.map(readSummaryRow),
+  }));
+  const time = readSection(raw, 'time', TIME_COLUMNS, (id, rows): MilestoneTime => ({
+    kind: 'time',
+    ...id,
+    tasks: rows.map(([issue, type, assignee, tracked]) => ({
+      issue: readIssueCell(issue ?? ''),
+      type: type === EMPTY_CELL ? null : (type ?? ''),
+      assignee: assignee === EMPTY_CELL ? null : (assignee ?? ''),
+      trackedHours: readHours(tracked ?? ''),
+    })),
+  }));
   return {
     ...(startedOn !== undefined && isCalendarDate(startedOn) ? { startedOn } : {}),
     ...(closedOn !== undefined && isCalendarDate(closedOn) ? { closedOn } : {}),
@@ -605,25 +624,23 @@ export function parseMilestoneDescription(text: string): ParsedMilestoneDescript
   };
 }
 
-function readTime(raw: string): MilestoneTime | CorruptedSprintRecord | null {
+/**
+ * The first `kind` section of a milestone description, its table rows read by `build`.
+ * `corrupted` when its header is intact but its table cannot be read.
+ */
+function readSection<T>(
+  raw: string,
+  kind: 'summary' | 'time',
+  columns: readonly string[],
+  build: (id: SprintId, rows: readonly string[][]) => T,
+): T | CorruptedSprintRecord | null {
   const lines = raw.split('\n');
   for (let index = 0; index < lines.length; index++) {
     const header = readSprintHeader((lines[index] ?? '').trim());
-    if (header?.kind !== 'time') continue;
+    if (header?.kind !== kind) continue;
     const { sprint, team } = header;
     try {
-      const tasks = readTable(lines.slice(index + 1), TIME_COLUMNS);
-      return {
-        kind: 'time',
-        sprint,
-        team,
-        tasks: tasks.rows.map(([issue, type, assignee, tracked]) => ({
-          issue: readIssueCell(issue ?? ''),
-          type: type === EMPTY_CELL ? null : (type ?? ''),
-          assignee: assignee === EMPTY_CELL ? null : (assignee ?? ''),
-          trackedHours: readHours(tracked ?? ''),
-        })),
-      };
+      return build({ sprint, team }, readTable(lines.slice(index + 1), columns).rows);
     } catch (error) {
       if (error instanceof CorruptedContent) return { kind: 'corrupted', sprint, team, raw };
       throw error;
@@ -647,30 +664,9 @@ function readIssueCell(cell: string): number {
   return number;
 }
 
-function readSummary(raw: string): MilestoneSummary | CorruptedSprintRecord | null {
-  const lines = raw.split('\n');
-  for (let index = 0; index < lines.length; index++) {
-    const header = readSprintHeader((lines[index] ?? '').trim());
-    if (header?.kind !== 'summary') continue;
-    const { sprint, team } = header;
-    try {
-      const { rows } = readTable(lines.slice(index + 1), SUMMARY_COLUMNS);
-      return { kind: 'summary', sprint, team, rows: rows.map(readSummaryRow) };
-    } catch (error) {
-      if (error instanceof CorruptedContent) return { kind: 'corrupted', sprint, team, raw };
-      throw error;
-    }
-  }
-  return null;
-}
-
 function readSummaryRow(cells: readonly string[]): MilestoneSummaryRow {
   const [issue, title, planned, ...closing] = cells;
-  const issueMatch = ISSUE_CELL.exec(issue ?? '');
-  const number = Number(issueMatch?.[1]);
-  if (issueMatch === null || !Number.isSafeInteger(number)) {
-    throw new CorruptedContent(`Invalid issue: ${issue ?? ''}`);
-  }
+  const number = readIssueCell(issue ?? '');
   if (planned !== 'yes' && planned !== 'no') {
     throw new CorruptedContent(`Invalid planned value: ${planned ?? ''}`);
   }

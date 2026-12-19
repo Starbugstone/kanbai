@@ -15,7 +15,7 @@ import type {
   SprintShowOutput,
   SprintTimeOutput,
 } from './output.js';
-import { formatDuration, formatItems, repoName, table } from './text.js';
+import { formatDuration, formatItems, repoHostPath, table } from './text.js';
 
 /*
  * Text output of `kanbai sprint …`, for humans. Agents should use `--json`: this format may change.
@@ -23,13 +23,7 @@ import { formatDuration, formatItems, repoName, table } from './text.js';
 
 /** `<host>/<path>#<number>`: a reference every command resolves, whatever else is followed. */
 export function fullRef(ref: TaskRef): string {
-  return `${repoName(ref.repo)}#${String(ref.number)}`;
-}
-
-/** `1 task`, `3 tasks`, `2 mismatches`. */
-export function count(n: number, noun: string): string {
-  const plural = noun.endsWith('ch') ? `${noun}es` : `${noun}s`;
-  return `${String(n)} ${n === 1 ? noun : plural}`;
+  return `${repoHostPath(ref.repo)}#${String(ref.number)}`;
 }
 
 function sp(value: StoryPoints | null): string {
@@ -37,7 +31,7 @@ function sp(value: StoryPoints | null): string {
 }
 
 function repos(list: readonly { readonly repo: RepoRef }[]): string {
-  return list.map(({ repo }) => repoName(repo)).join(', ');
+  return list.map(({ repo }) => repoHostPath(repo)).join(', ');
 }
 
 export function formatSprintList(output: SprintListOutput): string {
@@ -119,7 +113,7 @@ export function formatTime(report: SprintTimeOutput): string {
   lines.push(
     table(
       report.groups.map((group) => [
-        repoName(group.repo),
+        repoHostPath(group.repo),
         group.type ?? '(no type)',
         formatDuration(group.trackedHours),
       ]),
@@ -160,7 +154,7 @@ export function formatCheck(output: SprintCheckOutput): string {
   }
   return (
     [
-      `${sprintName(output.sprint, output.team)}: ${count(output.mismatches.length, 'mismatch')}.`,
+      `${sprintName(output.sprint, output.team)}: ${String(output.mismatches.length)} ${output.mismatches.length === 1 ? 'mismatch' : 'mismatches'}.`,
       ...output.mismatches.map((mismatch) => `  - ${mismatch.message}`),
     ].join('\n') + '\n'
   );

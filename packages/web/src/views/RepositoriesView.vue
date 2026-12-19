@@ -4,7 +4,7 @@ import FollowRepoForm from '../components/repositories/FollowRepoForm.vue';
 import RepoRow from '../components/repositories/RepoRow.vue';
 import TeamSetting from '../components/repositories/TeamSetting.vue';
 import {
-  repoName,
+  repoHostPath,
   type FollowedRepository,
   type FollowedResult,
   type RepoRef,
@@ -29,7 +29,7 @@ async function load(): Promise<void> {
 }
 
 function onFollowed(result: FollowedResult): void {
-  const name = repoName(result.repo);
+  const name = repoHostPath(result.repo);
   labelWarnings.value = result.caseConflicts.map(
     ({ expected, existing }) =>
       `${name}: the label "${expected}" exists as "${existing}". Rename it to "${expected}" on the forge, KanbAI needs this exact name.`,
@@ -45,7 +45,7 @@ function onFollowed(result: FollowedResult): void {
 }
 
 function onUnfollowed(repo: RepoRef): void {
-  notice.value = `${repoName(repo)} is no longer followed.`;
+  notice.value = `${repoHostPath(repo)} is no longer followed.`;
   labelWarnings.value = [];
   void load();
 }

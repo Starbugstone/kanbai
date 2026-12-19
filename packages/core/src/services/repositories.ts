@@ -1,9 +1,4 @@
-import {
-  DEFAULT_REPO_RULES_YAML,
-  TEAM_KEY_PATTERN,
-  parseRepoRules,
-  type RepoRules,
-} from '../config/repo-rules.js';
+import { TEAM_KEY_PATTERN, type RepoRules } from '../config/repo-rules.js';
 import {
   repoName,
   repoNameKey,
@@ -13,7 +8,6 @@ import {
 } from '../config/user-config.js';
 import { invalidHostMessage, isForgeHost, redactHost } from '../domain/host.js';
 import type { ForgeKind, RepoRef } from '../domain/types.js';
-import { ForgeNotFoundError } from '../forge/errors.js';
 import type { ForgeClient, ForgeLabel, ForgeRepository } from '../forge/forge-client.js';
 import {
   batchValue,
@@ -26,41 +20,35 @@ import {
   sameRepo,
   type Refusal,
 } from './common.js';
-import { provisionLabels as provisionRepoLabels, type ProvisionLabelsResult } from './labels.js';
-
-/** Name of the repository rules file, at the root of the default branch. */
-export const REPO_RULES_FILE = '.kanbai.yaml';
+import { updateConfig, withoutName } from './config-updates.js';
+import {
+  createLabelProvisioning,
+  defaultLabelProvisioner,
+  type LabelProvisioner,
+  type ProvisionedRules,
+} from './label-provisioning.js';
+import type { ProvisionLabelsResult } from './labels.js';
+import {
+  forgeName,
+  parseRulesFromRead,
+  readRepoRules,
+  REPO_RULES_FILE,
+  rulesStatus,
+  type InvalidRulesRefusal,
+  type MissingRulesRefusal,
+  type ReadRulesResult,
+  type RepoNotFoundRefusal,
+  type RulesStatus,
+} from './repo-rules-read.js';
 
 /** Forge kind of the public hosts. Any other host needs the forge kind given explicitly. */
-export const PUBLIC_FORGE_HOSTS: Readonly<Record<string, ForgeKind>> = {
+const PUBLIC_FORGE_HOSTS: Readonly<Record<string, ForgeKind>> = {
   'github.com': 'github',
   'gitlab.com': 'gitlab',
 };
 
 /** Returns the client of `host`. Tests return the fake forge. */
 export type ForgeProvider = (forge: ForgeKind, host: string) => ForgeClient;
-
-/**
- * Creates the KanbAI labels in a repository that was just followed, or whose rules changed
- * (label provisioning). Must be idempotent: following a repository again runs it again.
- */
-export type LabelProvisioner = (
-  client: ForgeClient,
-  repo: RepoRef,
-  rules: RepoRules,
-  /** The labels of the repository, when they are already being read. */
-  labels?: Promise<readonly ForgeLabel[]>,
-) => Promise<ProvisionLabelsResult>;
-
-/** Labels read ahead of provisioning, and how many provisionings had started when they were. */
-interface LabelsRead {
-  readonly labels: Promise<readonly ForgeLabel[]>;
-  readonly afterRuns: number;
-}
-
-/** The label provisioning of `@kanbai/core`, `provisionLabels`. */
-export const defaultLabelProvisioner: LabelProvisioner = (client, repo, rules, labels) =>
-  provisionRepoLabels(client, repo.path, rules, labels);
 
 /**
  * The host is not a plain host name with an optional port: it carries user info, a path or other
@@ -75,33 +63,6 @@ export type ForgeRequiredRefusal = Refusal<'forge-required', { readonly host: st
 export type ForgeMismatchRefusal = Refusal<
   'forge-mismatch',
   { readonly host: string; readonly forge: ForgeKind; readonly expected: ForgeKind }
->;
-
-/** The repository does not exist, or the user cannot see it. */
-export type RepoNotFoundRefusal = Refusal<'repo-not-found', { readonly repo: RepoRef }>;
-
-/** The repository has no `.kanbai.yaml` on its default branch. */
-export type MissingRulesRefusal = Refusal<
-  'missing-rules',
-  {
-    readonly repo: RepoRef;
-    readonly file: typeof REPO_RULES_FILE;
-    readonly defaultBranch: string;
-    /** Content to commit, `DEFAULT_REPO_RULES_YAML`. */
-    readonly defaultRules: string;
-  }
->;
-
-/** The repository's `.kanbai.yaml` is invalid. */
-export type InvalidRulesRefusal = Refusal<
-  'invalid-rules',
-  {
-    readonly repo: RepoRef;
-    readonly file: typeof REPO_RULES_FILE;
-    readonly errors: readonly string[];
-    /** A valid file to start from, `DEFAULT_REPO_RULES_YAML`. */
-    readonly defaultRules: string;
-  }
 >;
 
 /** The repository is not in the followed list. */
@@ -147,37 +108,7 @@ export type SetUserTeamResult =
   { readonly ok: true; readonly team: string | null } | InvalidTeamRefusal;
 
 export type GetRulesResult =
-  | {
-      readonly ok: true;
-      readonly rules: RepoRules;
-      /**
-       * Present when reading the rules ran label provisioning: the first read of a repository
-       * by this service, or a read after `refresh()` that found other types.
-       */
-      readonly labels?: ProvisionLabelsResult;
-      /** Present when that label provisioning failed: the error message, to show as a warning. */
-      readonly labelProvisioningError?: string;
-    }
-  | RepoNotFoundRefusal
-  | MissingRulesRefusal
-  | InvalidRulesRefusal;
-
-/** State of the rules of a followed repository, as `list` read them. */
-export type RulesStatus =
-  | { readonly status: 'ok'; readonly rules: RepoRules }
-  /**
-   * No `.kanbai.yaml`: `defaultRules` (`DEFAULT_REPO_RULES_YAML`) is the file to commit at the
-   * root of `defaultBranch`.
-   */
-  | {
-      readonly status: 'missing-rules';
-      readonly file: typeof REPO_RULES_FILE;
-      readonly defaultBranch: string;
-      readonly defaultRules: string;
-    }
-  | { readonly status: 'invalid-rules'; readonly errors: readonly string[] }
-  /** The repository or its rules could not be read: not found, authentication, network. */
-  | { readonly status: 'unreachable'; readonly message: string };
+  ProvisionedRules | RepoNotFoundRefusal | MissingRulesRefusal | InvalidRulesRefusal;
 
 export interface FollowedRepository {
   readonly repo: RepoRef;
@@ -189,7 +120,7 @@ export interface FollowedRepository {
 export interface RepositoryServiceOptions {
   readonly config: UserConfigStore;
   readonly forgeProvider: ForgeProvider;
-  /** Default `defaultLabelProvisioner`. */
+  /** Default: `provisionLabels`, the label provisioning of `@kanbai/core`. */
   readonly provisionLabels?: LabelProvisioner;
 }
 
@@ -266,24 +197,12 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
   const { config, forgeProvider } = options;
   const provisionLabels = options.provisionLabels ?? defaultLabelProvisioner;
   const rulesCache = new Map<string, RepoRules>();
-  // Type keys labels were last provisioned for, by repository. Kept across `refresh()`.
-  const provisionedTypes = new Map<string, string>();
-  // Provisioning running for a repository. Concurrent calls share it instead of racing to create
-  // the same labels; a call for other types waits for it, then runs.
-  const running = new Map<string, { types: string; result: Promise<ProvisionLabelsResult> }>();
   // Rules reads running, by repository: concurrent `list` and `getRules` calls share one read.
   const reading = new Map<string, Promise<ReadRulesResult>>();
-  // Labels read at the same time as the rules of a repository not provisioned yet, by repository:
-  // concurrent `getRules` calls share one read.
-  const labelReads = new Map<string, LabelsRead>();
-  // Provisionings started, by repository: labels read before the last one may miss what it created.
-  const provisionRuns = new Map<string, number>();
   // Repositories whose last rules read was refused (no repository, no valid rules) or failed, until
   // a rules read succeeds or `refresh()`: their labels are not read ahead (`rulesRefused`).
   const withoutRules = new Set<string>();
-  // Rule types whose label provisioning `getRules` already ran since the last `refresh()`, failed
-  // or not, by repository as it was asked for: cached rules read by `list` are provisioned once.
-  const provisionTried = new Map<string, string>();
+  const labeling = createLabelProvisioning(provisionLabels, withoutRules);
   // Incremented by `refresh()`: a read started before it must not fill the cache when it ends.
   let generation = 0;
 
@@ -356,67 +275,6 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
   };
 
   /**
-   * Whether the labels of the repository of `key` are worth reading ahead of its provisioning: they
-   * were never provisioned, are not being provisioned, and its last rules read did not find its
-   * rules invalid or missing.
-   */
-  const labelsNeedProvisioning = (key: string): boolean =>
-    !provisionedTypes.has(key) && !running.has(key) && !withoutRules.has(key);
-
-  /**
-   * The labels of a repository whose labels need provisioning (`labelsNeedProvisioning`), read at
-   * the same time as its rules so that provisioning does not wait for them after the rules.
-   * Undefined otherwise.
-   */
-  const prefetchLabels = (client: ForgeClient, repo: RepoRef): LabelsRead | undefined => {
-    const key = repoKey(repo);
-    if (!labelsNeedProvisioning(key)) return undefined;
-    let read = labelReads.get(key);
-    if (read === undefined) {
-      read = { labels: client.listLabels(repo.path), afterRuns: provisionRuns.get(key) ?? 0 };
-      // Unused when the rules cannot be read: its failure is then nobody's.
-      ignoreRejection(read.labels);
-      labelReads.set(key, read);
-    }
-    return read;
-  };
-
-  const provision = (
-    client: ForgeClient,
-    repo: RepoRef,
-    rules: RepoRules,
-    prefetched?: LabelsRead,
-  ): Promise<ProvisionLabelsResult> => {
-    const key = repoKey(repo);
-    const types = typesKey(rules);
-    const current = running.get(key);
-    if (current?.types === types) {
-      return current.result;
-    }
-    const previous = current?.result.catch(() => undefined) ?? Promise.resolve(undefined);
-    const result = previous
-      .then(() => {
-        const runs = provisionRuns.get(key) ?? 0;
-        provisionRuns.set(key, runs + 1);
-        // Labels read before another provisioning started may miss what it created.
-        return prefetched?.afterRuns === runs
-          ? provisionLabels(client, repo, rules, prefetched.labels)
-          : provisionLabels(client, repo, rules);
-      })
-      .then((provisioned) => {
-        provisionedTypes.set(key, types);
-        return provisioned;
-      })
-      .finally(() => {
-        if (running.get(key)?.result === result) {
-          running.delete(key);
-        }
-      });
-    running.set(key, { types, result });
-    return result;
-  };
-
-  /**
    * Records what `list` or `listCached` read for `repo`: valid rules are cached, a refusal or a
    * failure drops them. A read started before the last `refresh()` changes nothing.
    */
@@ -447,40 +305,6 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
       noteListed(repo, started, null);
       return { repo, name, rules: { status: 'unreachable', message: errorMessage(error) } };
     }
-  };
-
-  const withProvisionedLabels = async (
-    client: ForgeClient,
-    repo: RepoRef,
-    rules: RepoRules,
-    prefetched?: LabelsRead,
-  ): Promise<GetRulesResult> => {
-    try {
-      const provisioned = await provision(client, repo, rules, prefetched);
-      return { ok: true, rules, labels: provisioned };
-    } catch (error) {
-      // The rules are valid: a failed label write must not keep every command from reading
-      // them. Provisioning runs again on the first read after the next `refresh()`.
-      return { ok: true, rules, labelProvisioningError: errorMessage(error) };
-    }
-  };
-
-  // Provisions the labels of these rules once since the last `refresh()`. A read of the same rule
-  // types while that provisioning runs joins it (`provision` shares it) and gets its result.
-  const provisionOnce = (
-    client: ForgeClient,
-    repo: RepoRef,
-    rules: RepoRules,
-    prefetched?: LabelsRead,
-  ): Promise<GetRulesResult> => {
-    const key = repoKey(repo);
-    const types = typesKey(rules);
-    const joining = running.get(repoKey(repo))?.types === types;
-    if (!joining && (provisionedTypes.get(key) === types || provisionTried.get(key) === types)) {
-      return Promise.resolve({ ok: true, rules });
-    }
-    provisionTried.set(key, types);
-    return withProvisionedLabels(client, repo, rules, prefetched);
   };
 
   return {
@@ -545,7 +369,7 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
       }
       const alreadyFollowed = followedAsIs || followedRenamed;
       rulesCache.set(repoKey(repo), rules);
-      const labels = await provision(client, repo, rules);
+      const labels = await labeling.provision(client, repo, rules);
       return { ok: true, repo, rules, alreadyFollowed, labels };
     },
 
@@ -566,7 +390,7 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
         return refusal('not-followed', `${describeRepo(repo)} is not followed.`, { repo });
       }
       rulesCache.delete(repoKey(followed));
-      provisionedTypes.delete(repoKey(followed));
+      labeling.forget(followed);
       return { ok: true, repo: followed };
     },
 
@@ -647,19 +471,23 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
         // `list` and `listCached` fill the cache without provisioning: the first `getRules` after
         // them still creates the missing labels.
         // Labels read with the rules (a bundle) serve the provisioning of rules cached since.
-        const prefetched = labelReads.get(repoKey(repo));
-        labelReads.delete(repoKey(repo));
-        return provisionOnce(forgeProvider(repo.forge, repo.host), repo, cached, prefetched);
+        const prefetched = labeling.takePrefetched(repo);
+        return labeling.provisionOnce(
+          forgeProvider(repo.forge, repo.host),
+          repo,
+          cached,
+          prefetched,
+        );
       }
       const client = forgeProvider(repo.forge, repo.host);
       const started = generation;
-      const labels = prefetchLabels(client, repo);
+      const labels = labeling.prefetch(client, repo);
       const read = await readRules(client, repo)
         .catch((error: unknown) => {
           withoutRules.add(repoKey(repo));
           throw error;
         })
-        .finally(() => labelReads.delete(repoKey(repo)));
+        .finally(() => labeling.dropPrefetched(repo));
       if (!read.ok) {
         withoutRules.add(repoKey(repo));
         return read;
@@ -669,12 +497,11 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
       if (started === generation) {
         rulesCache.set(repoKey(repo), read.rules);
       }
-      if (provisionedTypes.get(repoKey(read.repo)) === typesKey(read.rules)) {
+      if (labeling.provisioned(read.repo, read.rules)) {
         return { ok: true, rules: read.rules };
       }
       // A fresh read provisions again, even when an earlier read of these types already tried.
-      provisionTried.set(repoKey(repo), typesKey(read.rules));
-      return withProvisionedLabels(client, read.repo, read.rules, labels);
+      return labeling.provisionAgain(client, repo, read.repo, read.rules, labels);
     },
 
     rulesRefused(repo) {
@@ -682,157 +509,24 @@ export function createRepositoryService(options: RepositoryServiceOptions): Repo
     },
 
     needsLabelProvisioning(repo) {
-      return labelsNeedProvisioning(repoKey(repo));
+      return labeling.needsProvisioning(repo);
     },
 
     registerRead(repo, source, includeLabels = false) {
-      const key = repoKey(repo);
       const client = forgeProvider(repo.forge, repo.host);
       startRulesRead(client, repo, source);
-      if (includeLabels && labelsNeedProvisioning(key) && !labelReads.has(key)) {
-        const labels = source
-          .catch(() => null)
-          .then((found) => found?.labels ?? client.listLabels(repo.path));
-        ignoreRejection(labels);
-        labelReads.set(key, { labels, afterRuns: provisionRuns.get(key) ?? 0 });
-      }
+      if (includeLabels) labeling.prefetchFrom(client, repo, source);
     },
 
     refresh() {
       generation += 1;
       rulesCache.clear();
-      provisionTried.clear();
       withoutRules.clear();
       // A read started before the refresh may predate a change on the forge: later reads start anew.
       reading.clear();
-      labelReads.clear();
+      labeling.refresh();
     },
   };
-}
-
-/** What an `updateConfig` step returns: the configuration to write, if any, and its result. */
-interface ConfigUpdate<T> {
-  readonly write?: UserConfig;
-  readonly result: T;
-}
-
-// Configuration updates running, by store: every read-modify-write of a store waits for the
-// previous one, so that concurrent updates of one process (two requests to the server) do not
-// overwrite each other. Shared by every service built on the same store. Across processes (CLI
-// commands, the local server), the store's `exclusive` serializes them.
-const configUpdates = new WeakMap<UserConfigStore, Promise<unknown>>();
-
-/**
- * Reads the configuration, applies `update` and writes what it returns, after every update of the
- * same store started before it has settled, inside the store's `exclusive` when it has one.
- */
-function updateConfig<T>(
-  store: UserConfigStore,
-  update: (current: UserConfig) => ConfigUpdate<T>,
-): Promise<T> {
-  const previous = configUpdates.get(store) ?? Promise.resolve();
-  const next = previous
-    .catch(() => undefined)
-    .then(() => {
-      const run = async (): Promise<T> => {
-        const { write, result } = update(await store.read());
-        if (write !== undefined) {
-          await store.write(write);
-        }
-        return result;
-      };
-      return store.exclusive === undefined ? run() : store.exclusive(run);
-    });
-  configUpdates.set(store, next);
-  void next
-    .catch(() => undefined)
-    .then(() => {
-      if (configUpdates.get(store) === next) configUpdates.delete(store);
-    });
-  return next;
-}
-
-type ReadRulesResult =
-  | { readonly ok: true; readonly repo: RepoRef; readonly rules: RepoRules }
-  | RepoNotFoundRefusal
-  | MissingRulesRefusal
-  | InvalidRulesRefusal;
-
-/**
- * Reads the repository and its `.kanbai.yaml`, both at the same time; the file again at the path
- * the forge gave when it differs (a repository renamed on the forge). Forge errors other than
- * "not found" are thrown; the error of the repository read wins over the one of the file.
- */
-async function readRepoRules(client: ForgeClient, requested: RepoRef): Promise<ReadRulesResult> {
-  let defaultBranch: string;
-  let repo: RepoRef;
-  let text: string | null;
-  try {
-    const [found, file] = await Promise.allSettled([
-      client.getRepository(requested.path),
-      client.readFile(requested.path, REPO_RULES_FILE),
-    ]);
-    if (found.status === 'rejected') throw found.reason;
-    repo = { ...requested, path: found.value.path };
-    defaultBranch = found.value.defaultBranch;
-    if (found.value.path !== requested.path) {
-      text = await client.readFile(found.value.path, REPO_RULES_FILE);
-    } else if (file.status === 'rejected') {
-      throw file.reason;
-    } else {
-      text = file.value;
-    }
-  } catch (error) {
-    if (error instanceof ForgeNotFoundError) {
-      return refusal(
-        'repo-not-found',
-        `${describeRepo(requested)} does not exist, or your ${forgeName(requested.forge)} account cannot see it.`,
-        { repo: requested },
-      );
-    }
-    throw error;
-  }
-
-  return parseRulesFromRead(repo, defaultBranch, text);
-}
-
-function parseRulesFromRead(
-  repo: RepoRef,
-  defaultBranch: string,
-  text: string | null,
-): ReadRulesResult {
-  if (text === null) {
-    return refusal(
-      'missing-rules',
-      `${describeRepo(repo)} has no ${REPO_RULES_FILE}. Commit this file at the root of its default branch (${defaultBranch}), then follow it again.`,
-      { repo, file: REPO_RULES_FILE, defaultBranch, defaultRules: DEFAULT_REPO_RULES_YAML },
-    );
-  }
-  const parsed = parseRepoRules(text);
-  if (!parsed.ok) {
-    return refusal(
-      'invalid-rules',
-      `The ${REPO_RULES_FILE} of ${describeRepo(repo)} is invalid. Fix it on the default branch (${defaultBranch}), then try again.`,
-      { repo, file: REPO_RULES_FILE, errors: parsed.errors, defaultRules: DEFAULT_REPO_RULES_YAML },
-    );
-  }
-  return { ok: true, repo, rules: parsed.rules };
-}
-
-function rulesStatus(read: ReadRulesResult): RulesStatus {
-  if (read.ok) {
-    return { status: 'ok', rules: read.rules };
-  }
-  switch (read.code) {
-    case 'missing-rules': {
-      const { file, defaultBranch, defaultRules } = read.details;
-      return { status: 'missing-rules', file, defaultBranch, defaultRules };
-    }
-    case 'invalid-rules':
-      return { status: 'invalid-rules', errors: read.details.errors };
-    case 'repo-not-found':
-      return { status: 'unreachable', message: read.message };
-  }
 }
 
 function normalizeHost(host: string): string {
@@ -841,22 +535,4 @@ function normalizeHost(host: string): string {
 
 function normalizePath(path: string): string {
   return path.trim().replace(/^\/+|\/+$/g, '');
-}
-
-/** What label provisioning depends on: the type keys and the team keys. */
-function typesKey(rules: RepoRules): string {
-  return `${Object.keys(rules.types).sort().join(',')}|${[...(rules.teams ?? [])].sort().join(',')}`;
-}
-
-/** `names` without the display name of `repo`. */
-function withoutName(
-  names: Readonly<Record<string, string>> | undefined,
-  repo: RepoRef,
-): Record<string, string> {
-  const key = repoNameKey(repo);
-  return Object.fromEntries(Object.entries(names ?? {}).filter(([candidate]) => candidate !== key));
-}
-
-function forgeName(forge: ForgeKind): string {
-  return forge === 'github' ? 'GitHub' : 'GitLab';
 }

@@ -3,11 +3,11 @@ import { computed, ref } from 'vue';
 import { ApiError } from '../../api.js';
 import { useApi } from '../../composables/useApi.js';
 import AppButton from '../ui/AppButton.vue';
-import AppDialog from '../ui/AppDialog.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import ErrorBanner from '../ui/ErrorBanner.vue';
 import { isBlank } from '../../markdown/dod.js';
 import { taskBody } from '../sprint/sprint.js';
+import TakeOverDialog from './TakeOverDialog.vue';
 import { assigneesOf, taskEndpoint, taskParam, type TaskBody, type TaskDetail } from './task.js';
 
 /**
@@ -142,11 +142,6 @@ async function addToSprint(): Promise<void> {
     // Shown by the error banner.
   }
 }
-
-const takeOverNames = computed(() => {
-  const logins = takeOverFrom.value ?? [];
-  return logins.length === 0 ? 'someone else' : logins.join(', ');
-});
 </script>
 
 <template>
@@ -262,33 +257,13 @@ const takeOverNames = computed(() => {
     </div>
     <ErrorBanner v-if="error && takeOverFrom === null" :error="error" title="Not done." />
 
-    <AppDialog
-      :open="takeOverFrom !== null"
-      :title="`Start ${task.ref}`"
-      :dismissible="!loading"
+    <TakeOverDialog
+      :task-ref="task.ref"
+      :from="takeOverFrom"
+      :busy="loading"
+      :error="takeOverError"
+      @choose="startAssigned"
       @close="takeOverFrom = null"
-    >
-      <p class="m-0 text-[13px] text-text-secondary" data-testid="take-over-message">
-        {{ task.ref }} is assigned to {{ takeOverNames }}. Take it over (you become the only
-        assignee), or keep the current assignee?
-      </p>
-      <ErrorBanner v-if="takeOverError" :error="takeOverError" />
-      <template #actions>
-        <AppButton :disabled="loading" data-testid="take-over-cancel" @click="takeOverFrom = null">
-          Cancel
-        </AppButton>
-        <AppButton :disabled="loading" data-testid="take-over-keep" @click="startAssigned('keep')">
-          Keep assignee and start
-        </AppButton>
-        <AppButton
-          variant="primary"
-          :disabled="loading"
-          data-testid="take-over-confirm"
-          @click="startAssigned('take-over')"
-        >
-          Take over and start
-        </AppButton>
-      </template>
-    </AppDialog>
+    />
   </section>
 </template>

@@ -5,14 +5,62 @@ import {
   isPlainObject,
   type RepoBatchItem,
 } from '@kanbai/core';
+import { z } from 'zod';
 
-/** One entry of the `errors` of a GraphQL answer. GitHub gives a `type`, GitLab does not. */
-export interface GraphqlErrorEntry {
-  readonly type?: string | undefined;
-  readonly message?: string | undefined;
-  readonly path?: readonly (string | number)[] | undefined;
+/**
+ * One entry of the `errors` of a GraphQL answer, with what either forge gives. Each adapter reads
+ * its own part: GitHub a `type` (`NOT_FOUND`, `RATE_LIMITED`…), GitLab `extensions`.
+ */
+export const graphqlErrorSchema = z.looseObject({
+  type: z.string().optional(),
+  message: z.string().optional(),
+  path: z.array(z.union([z.string(), z.number()])).optional(),
   /** `code` names the kind of error on GitLab (`undefinedField` for a field the host lacks). */
-  readonly extensions?: { readonly code?: string | undefined } | undefined;
+  extensions: z.looseObject({ code: z.string().optional() }).optional(),
+});
+export type GraphqlErrorEntry = z.output<typeof graphqlErrorSchema>;
+
+/** A page of a connection: `hasNextPage` tells that the list goes on, to read over REST. */
+export const page = <T extends z.ZodType>(node: T) =>
+  z.object({
+    pageInfo: z.object({ hasNextPage: z.boolean() }),
+    nodes: z.array(node),
+  });
+
+/** A page of a connection read on by cursor (`endCursor`) when it has a next page. */
+export const cursorPage = <T extends z.ZodType>(node: T) =>
+  z.object({
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullish() }),
+    nodes: z.array(node),
+  });
+
+/** A page of a connection as `graphqlPages` reads it. */
+export interface PageOfNodes<N> {
+  readonly pageInfo: {
+    readonly hasNextPage: boolean;
+    readonly endCursor?: string | null | undefined;
+  };
+  readonly nodes: readonly N[];
+}
+
+/**
+ * The nodes of a connection read by cursor: `first` (or the page `readPage(null)` gives), then the
+ * page after its `endCursor`, and so on while GraphQL says there is a next page. `complete` is
+ * false when a page says there is a next page but gives no cursor: reading stops there.
+ */
+export async function graphqlPages<N>(
+  readPage: (cursor: string | null) => Promise<PageOfNodes<N>>,
+  first?: PageOfNodes<N>,
+): Promise<{ nodes: N[]; complete: boolean }> {
+  let page = first ?? (await readPage(null));
+  const nodes = [...page.nodes];
+  while (page.pageInfo.hasNextPage) {
+    const cursor = page.pageInfo.endCursor;
+    if (cursor === null || cursor === undefined) return { nodes, complete: false };
+    page = await readPage(cursor);
+    nodes.push(...page.nodes);
+  }
+  return { nodes, complete: true };
 }
 
 /** A GraphQL answer whose HTTP status was a success: `data` as sent, not validated yet. */

@@ -13,3 +13,12 @@ export function parseDecimal(text: string): number | undefined {
   const value = Number(trimmed.replace(',', '.'));
   return Number.isFinite(value) ? value : undefined;
 }
+
+/**
+ * Story points typed by the user: `null` when empty, `undefined` when not a number (the field
+ * says so). Negative numbers are kept: each field refuses them itself or lets the server explain.
+ */
+export function parseStoryPoints(text: string): number | null | undefined {
+  if (text.trim() === '') return null;
+  return parseDecimal(text);
+}

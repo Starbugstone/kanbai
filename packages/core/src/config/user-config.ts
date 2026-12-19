@@ -226,7 +226,7 @@ export function createFileUserConfigStore(
   options: ConfigLockOptions = {},
 ): UserConfigStore {
   const lock = {
-    staleMs: options.lockStaleMs ?? LOCK_STALE_MS,
+    staleMs: LOCK_STALE_MS,
     timeoutMs: options.lockTimeoutMs ?? LOCK_TIMEOUT_MS,
   };
   return {
@@ -238,8 +238,6 @@ export function createFileUserConfigStore(
 
 /** Delays of the lock of the file store. The defaults suit every caller but tests. */
 export interface ConfigLockOptions {
-  /** Age after which a lock is removed as left by a stopped process. Default 10 s. */
-  readonly lockStaleMs?: number;
   /** How long an update waits for the lock before it fails. Default 15 s. */
   readonly lockTimeoutMs?: number;
 }
@@ -249,6 +247,7 @@ interface LockDelays {
   readonly timeoutMs: number;
 }
 
+/** Age after which a lock is removed as left by a stopped process. */
 const LOCK_STALE_MS = 10_000;
 const LOCK_TIMEOUT_MS = 15_000;
 

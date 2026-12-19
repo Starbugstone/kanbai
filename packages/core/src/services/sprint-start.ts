@@ -1,6 +1,10 @@
 import { requiresStoryPoints } from '../config/repo-rules.js';
 import { formatStartComment } from '../domain/sprint-records.js';
-import { formatStoryPoints } from '../domain/story-points.js';
+import {
+  SP_TOLERANCE,
+  canFormatStoryPoints,
+  formatStoryPointsOrRaw,
+} from '../domain/story-points.js';
 import type { RepoRef, Status, StoryPoints, TaskRef } from '../domain/types.js';
 import { ForgeError, ForgeNotFoundError, ForgePermissionError } from '../forge/errors.js';
 import type { ForgeClient } from '../forge/forge-client.js';
@@ -14,6 +18,7 @@ import {
   sameRepo,
   type Refusal,
   type RepoWarning,
+  violationList,
 } from './common.js';
 import {
   activeSprintOf,
@@ -21,6 +26,7 @@ import {
   sprintMilestoneTitle,
   type ClosingSprintsRead,
   type Sprint,
+  type SprintContext,
 } from './sprint-model.js';
 import {
   ensureMilestone,
@@ -30,9 +36,6 @@ import {
   type Unavailable,
 } from './sprint-tasks.js';
 import type { TaskReadService } from './tasks-read.js';
-
-/** Tolerance of story points comparisons, so that `0.1 + 0.2` is not above `0.3`. */
-const SP_TOLERANCE = 1e-9;
 
 // ---------------------------------------------------------------------------------------------
 // Capacity
@@ -225,6 +228,11 @@ export type SprintStartResult =
     }
   | SprintStartRefusal;
 
+/** Whether the start wrote anything in this repository. */
+function wroteIn(entry: RepoStartProgress): boolean {
+  return entry.milestoneCreated || entry.assigned.length > 0 || entry.commented.length > 0;
+}
+
 /**
  * The start stopped on a forge error. What was written stays (the forge is the authority, KanbAI
  * does not roll back); `progress` tells what, repository by repository. Start again with the same
@@ -243,10 +251,7 @@ export class SprintStartIncompleteError extends ForgeError {
   ) {
     const reason = errorMessage(cause);
     const done = progress
-      .filter(
-        (entry) =>
-          entry.milestoneCreated || entry.assigned.length > 0 || entry.commented.length > 0,
-      )
+      .filter(wroteIn)
       .map(
         (entry) =>
           `${describeRepo(entry.repo)}: ${entry.milestoneCreated ? 'milestone created, ' : ''}${String(entry.assigned.length)} assigned, ${String(entry.commented.length)} commented`,
@@ -267,18 +272,17 @@ export class SprintStartIncompleteError extends ForgeError {
 // ---------------------------------------------------------------------------------------------
 // Service
 
-/** What the start needs from the sprint service. */
-export interface SprintStartDeps {
-  /** The sprints and milestones of every followed repository; throws when one cannot be read. */
-  readonly readAllSprints: () => Promise<ClosingSprintsRead>;
+/**
+ * What the start needs from the sprint service. It reads the sprints and milestones of every
+ * followed repository; a repository without selected task still gets the milestone.
+ */
+export interface SprintStartDeps extends Pick<
+  SprintContext,
+  'readAllSprints' | 'clientOf' | 'limit' | 'today'
+> {
   /** Reads a task from the forge (never from a cache) and computes its readiness. */
   readonly inspect: (ref: TaskRef) => Promise<InspectedTask | Unavailable>;
   readonly capacity: CapacitySource;
-  /** The client of a followed repository (one without selected task still gets the milestone). */
-  readonly clientOf: (repo: RepoRef) => ForgeClient;
-  readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
-  /** Today, in the time zone of the dates KanbAI writes. */
-  readonly today: () => string;
   readonly taskReads: Pick<TaskReadService, 'invalidate' | 'noteAttached'>;
 }
 
@@ -464,9 +468,7 @@ export function createSprintStart(deps: SprintStartDeps): SprintStart {
     title: string,
     resume: boolean,
   ): Promise<unknown> => {
-    const wrote = progress.some(
-      (item) => item.milestoneCreated || item.assigned.length > 0 || item.commented.length > 0,
-    );
+    const wrote = progress.some(wroteIn);
     // Nothing written and no sprint to resume: the start simply failed, retry it as is.
     // A write can land on the forge and still fail (a timeout, a proxy error), so the
     // milestone is looked for before concluding that nothing was written.
@@ -647,7 +649,7 @@ function startWarnings(
       averageSp: deviation.average,
       deviation: deviation.deviation,
       sprints: history.sprints.map((entry) => entry.sprint),
-      message: `${formatSp(totalPlannedSp)} SP planned, ${String(Math.round(deviation.deviation * 100))} % away from the average capacity of ${formatSp(deviation.average)} SP.`,
+      message: `${formatStoryPointsOrRaw(totalPlannedSp)} SP planned, ${String(Math.round(deviation.deviation * 100))} % away from the average capacity of ${formatStoryPointsOrRaw(deviation.average)} SP.`,
     });
   }
   return warnings;
@@ -679,12 +681,7 @@ function startRefusal(
     const invalid = preview.selections.filter((check) => check.violations.length > 0);
     return refusal(
       'invalid-selection',
-      `${String(invalid.length)} selected ${invalid.length === 1 ? 'task cannot' : 'tasks cannot'} be part of the sprint: ${invalid
-        .map(
-          (check) =>
-            `${check.ref.repo.path}#${String(check.ref.number)} (${check.violations.map((violation) => violation.code).join(', ')})`,
-        )
-        .join('; ')}.`,
+      `${String(invalid.length)} selected ${invalid.length === 1 ? 'task cannot' : 'tasks cannot'} be part of the sprint: ${violationList(invalid)}.`,
       { selections: preview.selections },
     );
   }
@@ -792,7 +789,7 @@ function selectionViolations(
         message: 'Planned story points are required for this type.',
       });
     }
-  } else if (!isFiniteNumber(plannedSp) || !canFormat(plannedSp)) {
+  } else if (!isFiniteNumber(plannedSp) || !canFormatStoryPoints(plannedSp)) {
     violations.push({
       code: 'planned-invalid',
       message: `Planned story points "${String(plannedSp)}" are not a valid number.`,
@@ -807,7 +804,7 @@ function selectionViolations(
     violations.push({
       code: 'planned-above-estimate',
       estimate,
-      message: `Planned story points (${formatSp(plannedSp)}) cannot exceed the estimate (${formatSp(estimate)}).`,
+      message: `Planned story points (${formatStoryPointsOrRaw(plannedSp)}) cannot exceed the estimate (${formatStoryPointsOrRaw(estimate)}).`,
     });
   }
   return violations;
@@ -815,23 +812,6 @@ function selectionViolations(
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
-}
-
-function canFormat(value: number): boolean {
-  try {
-    formatStoryPoints(Math.abs(value));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function formatSp(value: number): string {
-  try {
-    return formatStoryPoints(value);
-  } catch {
-    return String(value);
-  }
 }
 
 /**

@@ -1,8 +1,8 @@
 import type { ForgeClient, ForgeKind, ForgeProvider } from '@kanbai/core';
 import { normalizeHost } from './auth/host.js';
 import { createTokenProvider, type TokenProvider } from './auth/token.js';
-import { createGitHubForge } from './github/github-forge.js';
-import type { FetchLike } from './github/http.js';
+import { createGitHubClient } from './github/client.js';
+import type { FetchLike } from './forge-http.js';
 import { createGitLabClient } from './gitlab/client.js';
 
 export interface ForgeProviderOptions {
@@ -30,8 +30,8 @@ export function createForgeProvider(options: ForgeProviderOptions = {}): ForgePr
       const fetch = options.fetch === undefined ? {} : { fetch: options.fetch };
       client =
         forge === 'github'
-          ? createGitHubForge({ host, token: getToken, ...fetch })
-          : createGitLabClient({ host, getToken, ...fetch });
+          ? createGitHubClient({ host, token: getToken, ...fetch })
+          : createGitLabClient({ host, token: getToken, ...fetch });
       clients.set(key, client);
     }
     return client;

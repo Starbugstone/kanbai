@@ -3,7 +3,7 @@ import { computed, ref, useId, watch } from 'vue';
 import { useApi } from '../../composables/useApi.js';
 import { useTeam } from '../../composables/useTeam.js';
 import ErrorBanner from '../ui/ErrorBanner.vue';
-import { repoName, type FollowedRepository } from './repositories.js';
+import { repoHostPath, type FollowedRepository } from './repositories.js';
 
 /**
  * "Your team": the team whose tasks and sprints the screens show in repositories shared by
@@ -23,7 +23,7 @@ const declared = computed(() => {
   for (const item of props.repos) {
     if (item.rules.status !== 'ok') continue;
     for (const key of item.rules.rules.teams ?? []) {
-      byTeam.set(key, [...(byTeam.get(key) ?? []), item.name ?? repoName(item.repo)]);
+      byTeam.set(key, [...(byTeam.get(key) ?? []), item.name ?? repoHostPath(item.repo)]);
     }
   }
   return byTeam;
@@ -51,7 +51,7 @@ const missingIn = computed(() =>
           (item) =>
             item.rules.status === 'ok' && !(item.rules.rules.teams ?? []).includes(selected.value),
         )
-        .map((item) => item.name ?? repoName(item.repo)),
+        .map((item) => item.name ?? repoHostPath(item.repo)),
 );
 
 async function save(): Promise<void> {

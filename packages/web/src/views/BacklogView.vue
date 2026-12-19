@@ -10,6 +10,7 @@ import {
 } from 'vue';
 import { RouterLink, useRouter, type LocationQueryRaw } from 'vue-router';
 import { ApiError } from '../api.js';
+import BacklogEmptyState from '../components/backlog/BacklogEmptyState.vue';
 import BacklogFilterBar from '../components/backlog/BacklogFilterBar.vue';
 import BacklogRow from '../components/backlog/BacklogRow.vue';
 import NewTaskDialog from '../components/backlog/NewTaskDialog.vue';
@@ -21,12 +22,10 @@ import {
   filtersFromQuery,
   filtersToQuery,
   hasFilters,
-  repoKey,
   sortFromQuery,
   sortToQuery,
   sprintTasksFromQuery,
   sprintTasksToQuery,
-  taskRoute,
   typesByRepo,
   repoNames,
   withAssignees,
@@ -37,21 +36,21 @@ import {
   type SprintTasks,
 } from '../components/backlog/backlog.js';
 import { useListedTasks } from '../components/backlog/useListedTasks.js';
-import type { FollowedRepository } from '../components/repositories/repositories.js';
+import { repoHostPath, type FollowedRepository } from '../components/repositories/repositories.js';
 import SprintPlanningRefusedNotice from '../components/sprint/SprintPlanningRefusedNotice.vue';
 import SprintSelectionPanel from '../components/sprint/SprintSelectionPanel.vue';
+import SprintStartConfirmDialog from '../components/sprint/SprintStartConfirmDialog.vue';
 import SprintStartedNotice from '../components/sprint/SprintStartedNotice.vue';
 import { sprintTitle } from '../components/sprint/sprint.js';
 import { useSprintStart } from '../components/sprint/useSprintStart.js';
 import { takeClosedSprint } from '../components/sprints/closed-sprint.js';
-import WarningList from '../components/sprints/WarningList.vue';
+import { taskPath } from '../components/task/task.js';
 import AppButton from '../components/ui/AppButton.vue';
-import AppDialog from '../components/ui/AppDialog.vue';
-import AppIcon from '../components/ui/AppIcon.vue';
 import AppLinkButton from '../components/ui/AppLinkButton.vue';
-import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 import { useApi } from '../composables/useApi.js';
+import { useLatestRequest } from '../composables/useLatestRequest.js';
 import { useQueryState } from '../composables/useQueryState.js';
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js';
 
@@ -179,19 +178,19 @@ const backlogQuery = computed(() => ({
 }));
 watch(() => JSON.stringify(backlogQuery.value), loadBacklog);
 
-let latest = 0;
+/** A newer read (filters or sort changed meanwhile) wins. */
+const backlogReads = useLatestRequest();
 
 async function loadBacklog(): Promise<void> {
-  const request = ++latest;
+  const isLatest = backlogReads.begin();
   let body;
   try {
     body = await backlog.send((api) => api.api.backlog.$get({ query: backlogQuery.value }));
   } catch (error) {
-    if (request === latest) loadError.value = ApiError.from(error);
+    if (isLatest()) loadError.value = ApiError.from(error);
     return;
   }
-  // A newer request (filters or sort changed meanwhile) wins.
-  if (request !== latest) return;
+  if (!isLatest()) return;
   loadError.value = null;
   items.value = body.items;
   warnings.value = body.warnings;
@@ -288,7 +287,7 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
 async function onCreated(task: BacklogItem): Promise<void> {
   creating.value = false;
   actionError.value = null;
-  notice.value = { text: `Task created: ${task.ref}.`, link: taskRoute(task.ref) };
+  notice.value = { text: `Task created: ${task.ref}.`, link: taskPath(task.ref) };
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => (notice.value = null), 2000);
   await loadBacklog();
@@ -410,39 +409,24 @@ function clearFilters(): void {
       </label>
     </div>
 
-    <div
-      v-if="repoErrors.length > 0"
+    <WarningList
+      :title="
+        repoErrors.length === 1
+          ? 'One repository cannot be read: its tasks are missing.'
+          : `${repoErrors.length} repositories cannot be read: their tasks are missing.`
+      "
+      :warnings="repoErrors"
+      item-testid="repo-warning"
       role="alert"
-      class="flex items-start gap-2.5 rounded-control border border-border bg-warning-soft px-3 py-2 text-[13px] text-warning-text"
       data-testid="repo-warnings"
     >
-      <AppIcon name="alert" class="mt-0.5" />
-      <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <p class="m-0 font-semibold">
-          {{
-            repoErrors.length === 1
-              ? 'One repository cannot be read: its tasks are missing.'
-              : `${repoErrors.length} repositories cannot be read: their tasks are missing.`
-          }}
-        </p>
-        <ul class="m-0 list-none p-0">
-          <li
-            v-for="warning in repoErrors"
-            :key="`${repoKey(warning.repo)} ${warning.code}`"
-            data-testid="repo-warning"
-            :data-code="warning.code"
-          >
-            {{ warning.message }}
-          </li>
-        </ul>
-        <RouterLink
-          to="/repositories"
-          class="font-semibold text-warning-text"
-          data-testid="repo-warnings-link"
-          >Open Repositories</RouterLink
-        >
-      </div>
-    </div>
+      <RouterLink
+        to="/repositories"
+        class="font-semibold text-warning-text"
+        data-testid="repo-warnings-link"
+        >Open Repositories</RouterLink
+      >
+    </WarningList>
     <ul
       v-if="otherWarnings.length > 0"
       role="status"
@@ -520,63 +504,15 @@ function clearFilters(): void {
         >
           Loading…
         </p>
-        <template v-else-if="listed !== null && listed.items.length === 0">
-          <EmptyState
-            v-if="listed.hidden > 0"
-            :title="
-              hasFilters(filters)
-                ? `Every task that matches the filters is in ${hidableSprint}`
-                : `Every open task is in ${hidableSprint}`
-            "
-            icon="sprints"
-            data-testid="backlog-empty"
-          >
-            <template #description>
-              <p class="m-0">The tasks of the active sprint are hidden.</p>
-            </template>
-            <AppButton data-testid="backlog-empty-show-sprint" @click="showSprintTasks"
-              >Show them</AppButton
-            >
-          </EmptyState>
-          <EmptyState
-            v-else-if="hasFilters(filters)"
-            title="No task matches the filters"
-            icon="backlog"
-            data-testid="backlog-empty"
-          >
-            <template #description>
-              <p class="m-0">Change or clear the filters to see more tasks.</p>
-            </template>
-            <AppButton data-testid="backlog-empty-clear" @click="clearFilters"
-              >Clear filters</AppButton
-            >
-          </EmptyState>
-          <EmptyState
-            v-else-if="repos.length === 0"
-            title="No repository followed"
-            icon="projects"
-            data-testid="backlog-empty"
-          >
-            <template #description>
-              <p class="m-0">
-                The backlog lists the open issues of the repositories KanbAI follows.
-              </p>
-            </template>
-            <RouterLink to="/repositories" class="text-[13px] font-semibold text-accent-text"
-              >Follow a repository</RouterLink
-            >
-          </EmptyState>
-          <EmptyState
-            v-else
-            title="The backlog is empty"
-            icon="backlog"
-            data-testid="backlog-empty"
-          >
-            <template #description>
-              <p class="m-0">No open issue in the followed repositories.</p>
-            </template>
-          </EmptyState>
-        </template>
+        <BacklogEmptyState
+          v-else-if="listed !== null && listed.items.length === 0"
+          :hidden="listed.hidden"
+          :sprint-name="hidableSprint"
+          :filtered="hasFilters(filters)"
+          :no-repository="repos.length === 0"
+          @show-sprint="showSprintTasks"
+          @clear-filters="clearFilters"
+        />
         <ul
           v-else-if="listed !== null"
           ref="listElement"
@@ -589,8 +525,8 @@ function clearFilters(): void {
             v-for="item in listed.items"
             :key="item.ref"
             :item="item"
-            :types="typesOfRepos.get(repoKey(item.repo)) ?? []"
-            :repo-name="names.get(repoKey(item.repo)) ?? null"
+            :types="typesOfRepos.get(repoHostPath(item.repo)) ?? []"
+            :repo-name="names.get(repoHostPath(item.repo)) ?? null"
             :active-sprint-name="activeSprintTitle"
             :menu-open="menu?.item.ref === item.ref"
             :selection="
@@ -645,44 +581,6 @@ function clearFilters(): void {
       @created="onCreated"
     />
 
-    <AppDialog
-      :open="sprint.confirming.value !== null"
-      :title="`Start ${sprint.preview.value ? sprintTitle(sprint.preview.value.sprint, sprint.preview.value.team) : 'the sprint'} anyway?`"
-      :dismissible="!sprint.starting.value"
-      @close="sprint.closeConfirm"
-    >
-      <p class="m-0 text-[13px] text-text-secondary">
-        The selection needs a confirmation before the sprint starts:
-      </p>
-      <ul class="m-0 flex flex-col gap-1.5 pl-5 text-[13px]" data-testid="confirm-warnings">
-        <li
-          v-for="warning in sprint.confirming.value ?? []"
-          :key="warning.code"
-          data-testid="confirm-warning"
-          :data-code="warning.code"
-        >
-          {{ warning.message }}
-          <template v-if="sprint.warningTasks(warning).length > 0">
-            ({{ sprint.warningTasks(warning).join(', ') }})</template
-          >
-        </li>
-      </ul>
-      <ErrorBanner v-if="sprint.startError.value" :error="sprint.startError.value" />
-      <template #actions>
-        <AppButton
-          :disabled="sprint.starting.value"
-          data-testid="confirm-start-cancel"
-          @click="sprint.closeConfirm"
-          >Cancel</AppButton
-        >
-        <AppButton
-          variant="primary"
-          :disabled="sprint.starting.value"
-          data-testid="confirm-start"
-          @click="sprint.start(sprint.confirming.value ?? [])"
-          >Start the sprint</AppButton
-        >
-      </template>
-    </AppDialog>
+    <SprintStartConfirmDialog :sprint="sprint" />
   </div>
 </template>

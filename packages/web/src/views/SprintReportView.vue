@@ -3,7 +3,6 @@ import { computed, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import ConfluenceCopyButton from '../components/sprints/ConfluenceCopyButton.vue';
 import SprintTimeSection from '../components/sprints/SprintTimeSection.vue';
-import WarningList from '../components/sprints/WarningList.vue';
 import {
   COMMENT_KINDS,
   SPRINT_STATES,
@@ -25,6 +24,7 @@ import AppIcon from '../components/ui/AppIcon.vue';
 import AppPill from '../components/ui/AppPill.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 
 /**
  * `/reports/:number/report`: the meeting report of a sprint (v1 `SprintMeetingView`), one table

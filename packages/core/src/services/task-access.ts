@@ -4,12 +4,8 @@ import type { IssueSnapshot, RepoRef, TaskRef } from '../domain/types.js';
 import { ForgeNotFoundError, ForgeUnknownAssigneeError } from '../forge/errors.js';
 import type { ForgeClient } from '../forge/forge-client.js';
 import { describeRepo, refusal, sameRepo, type Refusal, type RepoWarning } from './common.js';
-import {
-  REPO_RULES_FILE,
-  type ForgeProvider,
-  type RepoNotFoundRefusal,
-  type RepositoryService,
-} from './repositories.js';
+import { REPO_RULES_FILE, type RepoNotFoundRefusal } from './repo-rules-read.js';
+import type { ForgeProvider, RepositoryService } from './repositories.js';
 import type { TaskDetail, TaskNotFoundRefusal, TaskReadService } from './tasks-read.js';
 
 /*

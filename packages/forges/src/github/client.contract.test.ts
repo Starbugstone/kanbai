@@ -5,6 +5,4 @@ import { githubForgeWith } from '../../test/github-world.js';
 // what they return (readsBackWrites: false). No case is skipped.
 describeForgeContract('GitHub adapter (recorded fixtures)', {
   createClient: () => githubForgeWith().client,
-  // Alice's comment on pull request #3.
-  pullRequestCommentId: '70005',
 });

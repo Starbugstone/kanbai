@@ -4,13 +4,7 @@ import { RouterLink } from 'vue-router';
 import { ApiError } from '../api.js';
 import BacklogFilterBar from '../components/backlog/BacklogFilterBar.vue';
 import NewTaskDialog from '../components/backlog/NewTaskDialog.vue';
-import {
-  hasFilters,
-  repoKey,
-  taskRoute,
-  type BacklogFilters,
-  type FilterGroup,
-} from '../components/backlog/backlog.js';
+import { hasFilters, withAssignees, type BacklogFilters } from '../components/backlog/backlog.js';
 import KanbanCard from '../components/kanban/KanbanCard.vue';
 import {
   COLUMNS,
@@ -18,18 +12,20 @@ import {
   columnOf,
   type ColumnKey,
   type KanbanItem,
+  kanbanFilterGroups,
   kanbanFiltersFromQuery,
   kanbanFiltersToQuery,
   type ActiveSprint,
 } from '../components/kanban/kanban.js';
 import type { FollowedRepository } from '../components/repositories/repositories.js';
-import { assigneesOf, taskEndpoint, taskParam } from '../components/task/task.js';
+import TakeOverDialog from '../components/task/TakeOverDialog.vue';
+import { assigneesOf, taskEndpoint, taskParam, taskPath } from '../components/task/task.js';
 import AppButton from '../components/ui/AppButton.vue';
-import AppDialog from '../components/ui/AppDialog.vue';
 import AppIcon from '../components/ui/AppIcon.vue';
 import AppLinkButton from '../components/ui/AppLinkButton.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 import { useApi } from '../composables/useApi.js';
 import { useQueryState } from '../composables/useQueryState.js';
 
@@ -101,40 +97,9 @@ const progress = computed(() => {
   return { done, total, percent };
 });
 
-const groups = computed<FilterGroup[]>(() => {
-  const types = new Set(knownTypes.value);
-  for (const item of repos.value) {
-    if (item.rules.status === 'ok')
-      for (const type of Object.keys(item.rules.rules.types)) types.add(type);
-  }
-  const assignees = [...knownAssignees.value.entries()].sort(([a], [b]) => a.localeCompare(b));
-  return [
-    {
-      key: 'repo',
-      title: 'Repository',
-      choices: repos.value.map((item) => ({
-        value: repoKey(item.repo),
-        label: item.name ?? repoKey(item.repo),
-      })),
-    },
-    {
-      key: 'type',
-      title: 'Type',
-      choices: [
-        ...[...types].sort().map((type) => ({ value: type, label: type })),
-        { value: '', label: 'No type' },
-      ],
-    },
-    {
-      key: 'assignee',
-      title: 'Assignee',
-      choices: [
-        { value: '', label: 'Unassigned' },
-        ...assignees.map(([login, label]) => ({ value: login, label })),
-      ],
-    },
-  ];
-});
+const groups = computed(() =>
+  kanbanFilterGroups(repos.value, knownAssignees.value, knownTypes.value),
+);
 
 let latest = 0;
 /** The number of the last read whose answer is on screen. */
@@ -156,16 +121,9 @@ async function loadBoard(): Promise<number> {
   loadError.value = null;
   loaded = request;
   active.value = body;
-  const assignees = new Map(knownAssignees.value);
+  knownAssignees.value = withAssignees(knownAssignees.value, body.tasks);
   const types = new Set(knownTypes.value);
-  for (const item of body.tasks) {
-    if (item.assignee !== null) {
-      const { login, name } = item.assignee;
-      assignees.set(login, name === null ? login : `${name} (${login})`);
-    }
-    if (item.type !== null) types.add(item.type);
-  }
-  knownAssignees.value = assignees;
+  for (const item of body.tasks) if (item.type !== null) types.add(item.type);
   knownTypes.value = types;
   return request;
 }
@@ -260,18 +218,13 @@ function startAssigned(choice: 'take-over' | 'keep'): void {
   if (current !== null) void move(current.item, 'in-progress', choice);
 }
 
-const takeOverNames = computed(() => {
-  const from = takeOver.value?.from ?? [];
-  return from.length > 0 ? from.join(', ') : 'someone else';
-});
-
 /** The new task is in the sprint: the board is read again to show its card. */
 async function onCreated(task: { ref: string }): Promise<void> {
   creating.value = false;
   actionError.value = null;
   notice.value = {
     text: `Task created in ${sprint.value?.name ?? 'the sprint'}: ${task.ref}.`,
-    link: taskRoute(task.ref),
+    link: taskPath(task.ref),
   };
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => (notice.value = null), 4000);
@@ -311,29 +264,11 @@ function clearFilters(): void {
         <AppIcon name="alert" class="mt-0.5 shrink-0" />{{ warning.message }}
       </li>
     </ul>
-    <div
-      v-if="repoWarnings.length > 0"
-      role="status"
-      class="flex items-start gap-2.5 rounded-control border border-border bg-warning-soft px-3 py-2 text-[13px] text-warning-text"
-      data-testid="repo-warnings"
-    >
-      <AppIcon name="alert" class="mt-0.5" />
-      <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <ul class="m-0 list-none p-0">
-          <li
-            v-for="(warning, index) in repoWarnings"
-            :key="index"
-            data-testid="repo-warning"
-            :data-code="warning.code"
-          >
-            {{ warning.message }}
-          </li>
-        </ul>
-        <RouterLink to="/repositories" class="font-semibold text-warning-text"
-          >Open Repositories</RouterLink
-        >
-      </div>
-    </div>
+    <WarningList :warnings="repoWarnings" item-testid="repo-warning" data-testid="repo-warnings">
+      <RouterLink to="/repositories" class="font-semibold text-warning-text"
+        >Open Repositories</RouterLink
+      >
+    </WarningList>
 
     <ErrorBanner
       v-if="actionError"
@@ -483,41 +418,13 @@ function clearFilters(): void {
       @incomplete="onIncomplete"
     />
 
-    <AppDialog
-      :open="takeOver !== null"
-      :title="`Start ${takeOver?.item.ref ?? ''}`"
-      :dismissible="!writes.loading.value"
+    <TakeOverDialog
+      :task-ref="takeOver?.item.ref ?? ''"
+      :from="takeOver?.from ?? null"
+      :busy="writes.loading.value"
+      :error="takeOverError"
+      @choose="startAssigned"
       @close="takeOver = null"
-    >
-      <p class="m-0 text-[13px] text-text-secondary" data-testid="take-over-message">
-        {{ takeOver?.item.ref }} is assigned to {{ takeOverNames }}. Take it over (you become the
-        only assignee), or keep the current assignee?
-      </p>
-      <ErrorBanner v-if="takeOverError" :error="takeOverError" />
-      <template #actions>
-        <AppButton
-          :disabled="writes.loading.value"
-          data-testid="take-over-cancel"
-          @click="takeOver = null"
-        >
-          Cancel
-        </AppButton>
-        <AppButton
-          :disabled="writes.loading.value"
-          data-testid="take-over-keep"
-          @click="startAssigned('keep')"
-        >
-          Keep assignee and start
-        </AppButton>
-        <AppButton
-          variant="primary"
-          :disabled="writes.loading.value"
-          data-testid="take-over-confirm"
-          @click="startAssigned('take-over')"
-        >
-          Take over and start
-        </AppButton>
-      </template>
-    </AppDialog>
+    />
   </div>
 </template>

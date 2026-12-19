@@ -1,4 +1,5 @@
 import { parseDecimal } from '../../decimal.js';
+import { repoKey } from '../repositories/repositories.js';
 
 /** A period during which a task was tracked: In progress, open, neither paused nor blocked. */
 export interface TrackedPeriod {
@@ -115,7 +116,7 @@ export function spreadWorkedHours(
   >();
   for (const task of tasks) {
     if (!(task.trackedHours > 0)) continue;
-    const key = `${task.repo.host}/${task.repo.path}`.toLowerCase() + `:${task.type ?? ''}`;
+    const key = repoKey(task.repo) + `:${task.type ?? ''}`;
     const group = groups.get(key) ?? {
       repo: task.repo,
       type: task.type,

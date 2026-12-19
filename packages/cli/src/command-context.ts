@@ -1,7 +1,13 @@
 import type { Command } from 'commander';
-import type { Refusal, RepoRef, RepoWarning, TaskRef, TaskWritten } from '@kanbai/core';
+import {
+  unwrap,
+  type Refusal,
+  type RepoRef,
+  type RepoWarning,
+  type TaskRef,
+  type TaskWritten,
+} from '@kanbai/core';
 import type { Services } from '@kanbai/forges';
-import { refuse } from './errors.js';
 import type { TaskOutput } from './output.js';
 import { resolveTaskRef } from './refs.js';
 import type { ServeRuntime } from './serve.js';
@@ -83,9 +89,7 @@ export function createCommandContext(runtime: CliRuntime): CommandContext {
 
   const onTask: CommandContext['onTask'] = async (input, call) => {
     const svc = await getServices();
-    const result = await call(svc, resolveTaskRef(input, await followed(svc)));
-    if (!result.ok) refuse(result);
-    return result;
+    return unwrap(await call(svc, resolveTaskRef(input, await followed(svc))));
   };
 
   const command: CommandContext['command'] = (parent, nameAndArgs, description) =>

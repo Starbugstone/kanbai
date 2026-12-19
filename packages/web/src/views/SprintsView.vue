@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef } from 'vue';
 import { RouterLink } from 'vue-router';
-import { ApiError } from '../api.js';
-import WarningList from '../components/sprints/WarningList.vue';
+import { repoHostPath } from '../components/repositories/repositories.js';
 import {
   SPRINT_STATES,
-  repoFilterValue,
   sprintDates,
   type Sprint,
   type SprintListBody,
@@ -15,6 +13,7 @@ import AppIcon from '../components/ui/AppIcon.vue';
 import AppPill from '../components/ui/AppPill.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 import { useApi } from '../composables/useApi.js';
 import { useRepoNames } from '../composables/useRepoNames.js';
 
@@ -27,7 +26,6 @@ const listApi = useApi();
 const { repoLabel } = useRepoNames();
 
 const body = shallowRef<SprintListBody | null>(null);
-const loadError = shallowRef<ApiError | null>(null);
 
 const sprints = computed<readonly Sprint[]>(() => body.value?.sprints ?? []);
 const active = computed(
@@ -37,13 +35,8 @@ const repoWarnings = computed(() => body.value?.repoWarnings ?? []);
 const sprintWarnings = computed(() => body.value?.warnings ?? []);
 
 async function load(): Promise<void> {
-  try {
-    body.value = await listApi.send((api) => api.api.sprints.$get({ query: { totals: 'true' } }));
-  } catch (error) {
-    loadError.value = ApiError.from(error);
-    return;
-  }
-  loadError.value = null;
+  const read = await listApi.call((api) => api.api.sprints.$get({ query: { totals: 'true' } }));
+  if (read !== undefined) body.value = read;
 }
 
 onMounted(() => void load());
@@ -71,7 +64,11 @@ onMounted(() => void load());
       :warnings="repoWarnings"
       data-testid="repo-warnings"
     />
-    <ErrorBanner v-if="loadError" :error="loadError" title="The sprints cannot be read." />
+    <ErrorBanner
+      v-if="listApi.error.value"
+      :error="listApi.error.value"
+      title="The sprints cannot be read."
+    />
 
     <p v-if="body === null && listApi.loading.value" class="m-0 text-[13px] text-text-muted">
       Loading…
@@ -144,7 +141,7 @@ onMounted(() => void load());
             </td>
             <td class="px-3 py-2" data-testid="sprint-repos">
               <ul class="m-0 flex list-none flex-col gap-0.5 p-0">
-                <li v-for="entry in sprint.repos" :key="repoFilterValue(entry.repo)">
+                <li v-for="entry in sprint.repos" :key="repoHostPath(entry.repo)">
                   {{ repoLabel(entry.repo) }}
                   <span v-if="sprint.state === 'mixed'" class="text-xs text-text-muted"
                     >({{ entry.state }})</span

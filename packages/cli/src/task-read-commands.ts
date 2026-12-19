@@ -14,7 +14,7 @@ import { finishHint, formatItems, formatReviews, formatTask } from './text.js';
 
 /** `kanbai list`, `backlog`, `get` and `reviews`: read tasks and pull/merge requests. */
 export function registerTaskReadCommands(program: Command, context: CommandContext): void {
-  const { command, emit, emitTask, getServices, followed, onTask } = context;
+  const { command, emit, emitTask, getServices, onTask } = context;
 
   command(
     program,
@@ -68,10 +68,7 @@ in backlog order.`,
     )
     .action(async (options: JsonOption & TaskFilterOptions & { readonly sort: BacklogSort }) => {
       const svc = await getServices();
-      const filters = await taskFilters(options, {
-        followed: await followed(svc),
-        forgeProvider: svc.forgeProvider,
-      });
+      const filters = await taskFilters(options, svc);
       const result = await svc.taskReads.listBacklog(filters, options.sort);
       const output: BacklogOutput = { items: result.items, warnings: result.warnings };
       emit(options, output, formatItems(result.items), result.warnings);

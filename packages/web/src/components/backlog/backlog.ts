@@ -1,8 +1,7 @@
 import type { InferRequestType, InferResponseType } from 'hono/client';
 import type { LocationQuery, LocationQueryRaw } from 'vue-router';
 import type { ApiClient } from '../../api.js';
-import { parseDecimal } from '../../decimal.js';
-import type { FollowedRepository } from '../repositories/repositories.js';
+import { repoHostPath, type FollowedRepository } from '../repositories/repositories.js';
 import type { PillTone } from '../ui/pill.js';
 
 type BacklogBody = InferResponseType<ApiClient['api']['backlog']['$get'], 200>;
@@ -125,39 +124,15 @@ export function sprintTasksToQuery(sprintTasks: SprintTasks): LocationQueryRaw {
   return sprintTasks === 'shown' ? { sprintTasks } : {};
 }
 
-/** Display names of the repositories, by `repoKey`: the name set on the Repositories screen. */
+/** Display names of the repositories, by `repoHostPath`: the name set on the Repositories screen. */
 export function repoNames(
   repos: readonly { readonly repo: { host: string; path: string }; readonly name: string | null }[],
 ): Map<string, string> {
   return new Map(
-    repos.flatMap((item) => (item.name === null ? [] : [[repoKey(item.repo), item.name] as const])),
+    repos.flatMap((item) =>
+      item.name === null ? [] : [[repoHostPath(item.repo), item.name] as const],
+    ),
   );
-}
-
-/** `host/path`, the way the backlog names and filters a repository. */
-export function repoKey(repo: { readonly host: string; readonly path: string }): string {
-  return `${repo.host}/${repo.path}`;
-}
-
-/** Route of the task detail screen: the `#` of the reference percent-encoded. */
-export function taskRoute(ref: string): string {
-  return `/tasks/${ref.replace('#', '%23')}`;
-}
-
-/** The URL `param` of the task routes. */
-export function taskParam(item: Pick<BacklogItem, 'repo' | 'number'>) {
-  return { host: item.repo.host, path: item.repo.path, number: String(item.number) };
-}
-
-/**
- * Story points typed by the user: `undefined` when left empty, `null` when not a number ≥ 0
- * (the server checks the canonical format).
- */
-export function parseStoryPoints(text: string): number | null | undefined {
-  const trimmed = text.trim();
-  if (trimmed === '') return undefined;
-  const value = parseDecimal(trimmed);
-  return value !== undefined && value >= 0 ? value : null;
 }
 
 /**
@@ -263,50 +238,36 @@ export function hasFilters(filters: BacklogFilters): boolean {
   return FILTER_KEYS.some((key) => filters[key].length > 0);
 }
 
-/** Type keys of each followed repository with valid rules, by `repoKey`. */
+/** Type keys of each followed repository with valid rules, by `repoHostPath`. */
 export function typesByRepo(repos: readonly FollowedRepository[]): Map<string, string[]> {
   return new Map(
     repos.flatMap((item) =>
-      item.rules.status === 'ok' ? [[repoKey(item.repo), Object.keys(item.rules.rules.types)]] : [],
+      item.rules.status === 'ok'
+        ? [[repoHostPath(item.repo), Object.keys(item.rules.rules.types)]]
+        : [],
     ),
   );
 }
 
 /**
- * Story points rule of a task's type, from its repository's rules. `undefined` when the type or
- * the rules are not known.
- */
-export function storyPointsRule(
-  repos: readonly FollowedRepository[],
-  item: Pick<BacklogItem, 'repo' | 'type'>,
-): 'required' | 'optional' | undefined {
-  if (item.type === null) return undefined;
-  const entry = repos.find(
-    (candidate) =>
-      candidate.repo.host.toLowerCase() === item.repo.host.toLowerCase() &&
-      candidate.repo.path.toLowerCase() === item.repo.path.toLowerCase(),
-  );
-  if (entry?.rules.status !== 'ok') return undefined;
-  return entry.rules.rules.types[item.type]?.storyPoints;
-}
-
-/**
- * The drop-downs of the backlog filters: the followed repositories, their types, priorities,
- * statuses, the assignees seen so far (`login` → label), Ready, Blocked and Needs attention.
+ * The drop-downs of the backlog filters: the followed repositories, their types (plus
+ * `extraTypes`, those seen on tasks), priorities, statuses, the assignees seen so far
+ * (`login` → label), Ready, Blocked and Needs attention.
  */
 export function backlogFilterGroups(
   repos: readonly FollowedRepository[],
   knownAssignees: ReadonlyMap<string, string>,
+  extraTypes: Iterable<string> = [],
 ): FilterGroup[] {
-  const types = [...new Set([...typesByRepo(repos).values()].flat())].sort();
+  const types = [...new Set([...extraTypes, ...[...typesByRepo(repos).values()].flat()])].sort();
   const assignees = [...knownAssignees.entries()].sort(([a], [b]) => a.localeCompare(b));
   return [
     {
       key: 'repo',
       title: 'Repository',
       choices: repos.map((item) => ({
-        value: repoKey(item.repo),
-        label: item.name ?? repoKey(item.repo),
+        value: repoHostPath(item.repo),
+        label: item.name ?? repoHostPath(item.repo),
       })),
     },
     {
@@ -354,7 +315,7 @@ export function backlogFilterGroups(
 /** Adds the assignees of `items` to `known` (`login` → `Name (login)`), in a new map. */
 export function withAssignees(
   known: ReadonlyMap<string, string>,
-  items: readonly BacklogItem[],
+  items: readonly Pick<BacklogItem, 'assignee'>[],
 ): Map<string, string> {
   const assignees = new Map(known);
   for (const item of items) {

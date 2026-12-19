@@ -1,12 +1,16 @@
-import { FORGE_KINDS, MAX_UPLOAD_BYTES, repoName } from '@kanbai/core';
-import { InvalidRepoUrlError, parseRepoUrl, type RepoLocation } from '@kanbai/forges';
+import { FORGE_KINDS, MAX_UPLOAD_BYTES, refuse, repoName, unwrap } from '@kanbai/core';
+import {
+  InvalidRepoUrlError,
+  parseRepoUrl,
+  type RepoLocation,
+  type Services,
+} from '@kanbai/forges';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { errorBody, refuse } from '../errors.js';
-import type { Services } from '@kanbai/forges';
+import { errorBody } from '../errors.js';
 import { validate } from '../validation.js';
-import { followedRepo, unwrap } from './shared.js';
+import { followedRepo, repoHostPath } from './shared.js';
 
 const followBody = z.strictObject({
   /** What the user pasted: `https://github.com/acme/api`, `git@host:group/web.git`, … */
@@ -15,7 +19,6 @@ const followBody = z.strictObject({
   forge: z.enum(FORGE_KINDS).optional(),
 });
 
-const repoParam = z.strictObject({ host: z.string().min(1), path: z.string().min(1) });
 /** `multipart/form-data` with one file, in the field `file`. */
 const uploadForm = z.strictObject({ file: z.instanceof(File, { message: 'Expected a file' }) });
 /** Room for the multipart envelope around the file. */
@@ -63,7 +66,7 @@ export function repoRoutes(services: Services) {
       })
       .patch(
         '/:host/:path{.+}',
-        validate('param', repoParam),
+        validate('param', repoHostPath),
         validate('json', renameBody),
         async (c) => {
           const { host, path } = c.req.valid('param');
@@ -75,7 +78,7 @@ export function repoRoutes(services: Services) {
         },
       )
       // The users a task of the repository can be assigned to, for the New task dialog.
-      .get('/:host/:path{.+}/users', validate('param', repoParam), async (c) => {
+      .get('/:host/:path{.+}/users', validate('param', repoHostPath), async (c) => {
         const { host, path } = c.req.valid('param');
         const followed = await followedRepo(services, host, path);
         const { users } = unwrap(await services.taskWorkflow.listAssignableUsers(followed));
@@ -97,7 +100,7 @@ export function repoRoutes(services: Services) {
               413,
             ),
         }),
-        validate('param', repoParam),
+        validate('param', repoHostPath),
         validate('form', uploadForm),
         async (c) => {
           const { host, path } = c.req.valid('param');
@@ -113,7 +116,7 @@ export function repoRoutes(services: Services) {
           return c.json({ file: uploaded }, 201);
         },
       )
-      .delete('/:host/:path{.+}', validate('param', repoParam), async (c) => {
+      .delete('/:host/:path{.+}', validate('param', repoHostPath), async (c) => {
         const { host, path } = c.req.valid('param');
         const followed = await followedRepo(services, host, path);
         const { repo } = unwrap(await services.repositories.unfollow(followed));

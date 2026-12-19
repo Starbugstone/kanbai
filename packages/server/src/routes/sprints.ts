@@ -5,9 +5,9 @@ import {
   activeSprintOf,
   formatReportForConfluence,
   repoName,
+  successBody,
   type MeetingReportFilters,
-  type SprintClosingEntry,
-  type SprintSelection,
+  type SprintCloseRequest,
   type SprintsWithTotalsResult,
   type TaskRef,
 } from '@kanbai/core';
@@ -16,33 +16,26 @@ import { z } from 'zod';
 import type { Services } from '@kanbai/forges';
 import { validate } from '../validation.js';
 import { taskFilterShape, taskFilters } from './backlog.js';
-import { filterRepos, followedRepo, successBody } from './shared.js';
+import { filterRepos, followedRepo, orNone, positiveNumberParam, repoHostPath } from './shared.js';
 import { createBody, createRequest } from './tasks.js';
 
 /** A sprint in a URL: its number, a positive integer. */
 const SPRINT = '/:number{[1-9][0-9]*}';
 
-const sprintParam = z.strictObject({
-  number: z
-    .string()
-    .regex(/^[1-9]\d*$/)
-    .transform(Number)
-    .refine(Number.isSafeInteger, 'The sprint number is too large.'),
-});
+const sprintParam = z.strictObject({ number: positiveNumberParam('sprint') });
 
 const sprintNumber = z.number().int().positive();
-const repoBody = z.strictObject({ host: z.string().min(1), path: z.string().min(1) });
-const taskBody = { repo: repoBody, number: z.number().int().positive() };
+const taskBody = { repo: repoHostPath, number: z.number().int().positive() };
 
 const startBody = z.strictObject({
   selections: z.array(z.strictObject({ ...taskBody, plannedSp: z.number().nullable() })),
   /** Continue a start that stopped half way (`sprint-start-incomplete`). */
-  resume: sprintNumber.optional(),
+  resume: sprintNumber.exactOptional(),
 });
 
 const confirmedStartBody = startBody.extend({
   /** Codes of the preview warnings the user confirmed. */
-  confirmations: z.array(z.enum(SPRINT_START_WARNING_CODES)).optional(),
+  confirmations: z.array(z.enum(SPRINT_START_WARNING_CODES)).exactOptional(),
 });
 
 const taskRefBody = z.strictObject(taskBody);
@@ -53,14 +46,14 @@ const closeBody = z.strictObject({
       ...taskBody,
       doneSp: z.number().nullable(),
       remainingSp: z.number().nullable(),
-      comment: z.string().nullable().optional(),
+      comment: z.string().nullable().exactOptional(),
     }),
   ),
   /** Hours spent on tasks, replacing the hours tracked (a pause forgotten). */
-  hours: z.array(z.strictObject({ ...taskBody, hours: z.number() })).optional(),
+  hours: z.array(z.strictObject({ ...taskBody, hours: z.number() })).exactOptional(),
   /** The sprint the entries were made for. Refused with `sprint-mismatch` when another is active. */
-  sprint: sprintNumber.optional(),
-  acceptCorruptedRecords: z.literal(true).optional(),
+  sprint: sprintNumber.exactOptional(),
+  acceptCorruptedRecords: z.literal(true).exactOptional(),
 });
 
 const activeQuery = z.strictObject(taskFilterShape);
@@ -68,16 +61,11 @@ const activeQuery = z.strictObject(taskFilterShape);
 /** `?totals=true` adds the story points totals of each sprint, read from its meeting report. */
 const listQuery = z.strictObject({ totals: z.enum(['true', 'false']).optional() });
 
-/** An empty value stands for "none": `?assignee=` keeps the unassigned tasks. */
-const orNone = z
-  .string()
-  .optional()
-  .transform((value) => (value === '' ? null : value));
-
+/** An empty `type` or `assignee` stands for "none": `?assignee=` keeps the unassigned tasks. */
 const reportQuery = z.strictObject({
   repo: z.string().min(1).optional(),
-  type: orNone,
-  assignee: orNone,
+  type: orNone.optional(),
+  assignee: orNone.optional(),
   status: z.enum(STATUSES).optional(),
 });
 
@@ -99,35 +87,21 @@ export function sprintRoutes(services: Services) {
     number: task.number,
   });
 
-  const selectionsOf = (body: z.output<typeof startBody>): Promise<SprintSelection[]> =>
-    Promise.all(
-      body.selections.map(async (selection) => ({
-        ref: await taskRef(selection),
-        plannedSp: selection.plannedSp,
-      })),
-    );
+  /** A body item naming a task, with its `repo` and `number` replaced by the task's ref. */
+  const withRef = async <Item extends z.output<typeof taskRefBody>>({
+    repo,
+    number,
+    ...rest
+  }: Item) => ({ ref: await taskRef({ repo, number }), ...rest });
 
-  const entriesOf = (body: z.output<typeof closeBody>): Promise<SprintClosingEntry[]> =>
-    Promise.all(
-      body.entries.map(async (entry) => ({
-        ref: await taskRef(entry),
-        doneSp: entry.doneSp,
-        remainingSp: entry.remainingSp,
-        ...(entry.comment === undefined ? {} : { comment: entry.comment }),
-      })),
-    );
-
-  const closeRequest = async (body: z.output<typeof closeBody>) => ({
-    entries: await entriesOf(body),
-    ...(body.hours === undefined
-      ? {}
-      : {
-          hours: await Promise.all(
-            body.hours.map(async (entry) => ({ ref: await taskRef(entry), hours: entry.hours })),
-          ),
-        }),
-    ...(body.sprint === undefined ? {} : { sprint: body.sprint }),
-    ...(body.acceptCorruptedRecords === undefined ? {} : { acceptCorruptedRecords: true as const }),
+  const closeRequest = async ({
+    entries,
+    hours,
+    ...rest
+  }: z.output<typeof closeBody>): Promise<SprintCloseRequest> => ({
+    entries: await Promise.all(entries.map(withRef)),
+    ...(hours === undefined ? {} : { hours: await Promise.all(hours.map(withRef)) }),
+    ...rest,
   });
 
   return new Hono()
@@ -152,73 +126,52 @@ export function sprintRoutes(services: Services) {
     })
     .post('/preview', validate('json', startBody), async (c) => {
       const body = c.req.valid('json');
-      const preview = await sprints.previewStart({
-        selections: await selectionsOf(body),
-        ...(body.resume === undefined ? {} : { resume: body.resume }),
-      });
-      return c.json(preview);
+      const selections = await Promise.all(body.selections.map(withRef));
+      return c.json(await sprints.previewStart({ ...body, selections }));
     })
     .post('/', validate('json', confirmedStartBody), async (c) => {
       const body = c.req.valid('json');
-      const started = successBody(
-        await sprints.start({
-          selections: await selectionsOf(body),
-          ...(body.resume === undefined ? {} : { resume: body.resume }),
-          ...(body.confirmations === undefined ? {} : { confirmations: body.confirmations }),
-        }),
-      );
-      return c.json(started, 201);
+      const selections = await Promise.all(body.selections.map(withRef));
+      return c.json(successBody(await sprints.start({ ...body, selections })), 201);
     })
     .post('/active/tasks', validate('json', taskRefBody), async (c) => {
-      const added = successBody(
-        await sprints.addToActiveSprint(await taskRef(c.req.valid('json'))),
-      );
-      return c.json(added);
+      const ref = await taskRef(c.req.valid('json'));
+      return c.json(successBody(await sprints.addToActiveSprint(ref)));
     })
     .delete('/active/tasks', validate('json', taskRefBody), async (c) => {
-      const removed = successBody(
-        await sprints.removeFromActiveSprint(await taskRef(c.req.valid('json'))),
-      );
-      return c.json(removed);
+      const ref = await taskRef(c.req.valid('json'));
+      return c.json(successBody(await sprints.removeFromActiveSprint(ref)));
     })
     .post('/next/tasks', validate('json', taskRefBody), async (c) => {
-      const queued = successBody(await sprints.addToNextSprint(await taskRef(c.req.valid('json'))));
-      return c.json(queued);
+      const ref = await taskRef(c.req.valid('json'));
+      return c.json(successBody(await sprints.addToNextSprint(ref)));
     })
     .delete('/next/tasks', validate('json', taskRefBody), async (c) => {
-      const unqueued = successBody(
-        await sprints.removeFromNextSprint(await taskRef(c.req.valid('json'))),
-      );
-      return c.json(unqueued);
+      const ref = await taskRef(c.req.valid('json'));
+      return c.json(successBody(await sprints.removeFromNextSprint(ref)));
     })
     .post('/active/tasks/new', validate('json', createBody), async (c) => {
       const request = await createRequest(services, c.req.valid('json'));
-      const created = successBody(await sprints.createInActiveSprint(request));
-      return c.json(created, 201);
+      return c.json(successBody(await sprints.createInActiveSprint(request)), 201);
     })
     .get('/active/closing', async (c) => {
-      const preparation = successBody(await sprints.prepareClosing());
-      return c.json(preparation);
+      return c.json(successBody(await sprints.prepareClosing()));
     })
     .post('/active/closing/validate', validate('json', closeBody), async (c) => {
       const request = await closeRequest(c.req.valid('json'));
-      const validation = successBody(await sprints.validateClosing(request));
-      return c.json(validation);
+      return c.json(successBody(await sprints.validateClosing(request)));
     })
     .post('/active/close', validate('json', closeBody), async (c) => {
       const request = await closeRequest(c.req.valid('json'));
-      const closed = successBody(await sprints.close(request));
-      return c.json(closed);
+      return c.json(successBody(await sprints.close(request)));
     })
     .get(`${SPRINT}/time`, validate('param', sprintParam), async (c) => {
       const { number } = c.req.valid('param');
-      const report = successBody(await sprints.timeReport(number));
-      return c.json(report);
+      return c.json(successBody(await sprints.timeReport(number)));
     })
     .get(`${SPRINT}/consistency`, validate('param', sprintParam), async (c) => {
       const { number } = c.req.valid('param');
-      const consistency = successBody(await sprints.checkConsistency(number));
-      return c.json(consistency);
+      return c.json(successBody(await sprints.checkConsistency(number)));
     })
     .get(
       `${SPRINT}/report`,
@@ -227,8 +180,7 @@ export function sprintRoutes(services: Services) {
       async (c) => {
         const { number } = c.req.valid('param');
         const filters = await reportFilters(services, c.req.valid('query'));
-        const report = successBody(await sprints.meetingReport(number, filters));
-        return c.json(report);
+        return c.json(successBody(await sprints.meetingReport(number, filters)));
       },
     )
     .get(

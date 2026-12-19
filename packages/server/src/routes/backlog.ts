@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Services } from '@kanbai/forges';
 import { validate } from '../validation.js';
-import { filterRepos } from './shared.js';
+import { filterRepos, orNone } from './shared.js';
 
 /** A repeatable query parameter (`?status=todo&status=in-progress`), as a list of `item`. */
 function many<Item extends z.ZodType<unknown, string>>(item: Item) {
@@ -20,8 +20,6 @@ function many<Item extends z.ZodType<unknown, string>>(item: Item) {
     .pipe(z.array(item));
 }
 
-/** An empty value stands for "none": `?assignee=` matches the unassigned tasks. */
-const orNone = z.string().transform((value) => (value === '' ? null : value));
 const flag = z.enum(['true', 'false']).transform((value) => value === 'true');
 const sprintNumber = z
   .string()

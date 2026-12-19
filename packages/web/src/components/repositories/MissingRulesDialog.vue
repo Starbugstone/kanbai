@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue';
 import AppButton from '../ui/AppButton.vue';
 import AppDialog from '../ui/AppDialog.vue';
-import { repoName, type RepoRef } from './repositories.js';
+import { repoHostPath, type RepoRef } from './repositories.js';
 
 /**
  * Explains a repository without `.kanbai.yaml`: the file to commit at the root of the default
@@ -39,7 +39,12 @@ async function copyRules(): Promise<void> {
 </script>
 
 <template>
-  <AppDialog wide :open="open" :title="`${repoName(repo)} has no ${file}`" @close="emit('close')">
+  <AppDialog
+    wide
+    :open="open"
+    :title="`${repoHostPath(repo)} has no ${file}`"
+    @close="emit('close')"
+  >
     <p class="m-0 text-[13px] text-text-secondary">
       KanbAI reads the rules of a repository (task types, story points) from
       <code class="font-mono text-xs text-text">{{ file }}</code> at the root of its default branch,

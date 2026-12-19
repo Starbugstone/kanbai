@@ -9,7 +9,8 @@ import {
   type TaskSummary,
 } from '@kanbai/poker-server/protocol';
 import { z } from 'zod';
-import { CliError, EXIT_CODES, UsageError, refuse } from './errors.js';
+import { refuse } from '@kanbai/core';
+import { CliError, EXIT_CODES, UsageError } from './errors.js';
 import { DEFAULT_PORT } from './serve.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;

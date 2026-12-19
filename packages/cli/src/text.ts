@@ -21,13 +21,14 @@ export function finishHint(number?: number): string {
   return `To finish a task, open a pull/merge request whose description contains "${closes}". Merging it closes the issue, which makes the task Done.`;
 }
 
-export function repoName(repo: RepoRef): string {
+/** `host/path`: the repository as the commands accept it, unlike the display name of the core. */
+export function repoHostPath(repo: RepoRef): string {
   return `${repo.host}/${repo.path}`;
 }
 
 export function formatWarnings(warnings: readonly RepoWarning[]): string {
   return warnings
-    .map((warning) => `warning: ${repoName(warning.repo)}: ${warning.message}\n`)
+    .map((warning) => `warning: ${repoHostPath(warning.repo)}: ${warning.message}\n`)
     .join('');
 }
 
@@ -47,7 +48,7 @@ export function formatRepoList(repos: readonly FollowedRepository[]): string {
             : rules.status === 'invalid-rules'
               ? `invalid .kanbai.yaml: ${rules.errors.join('; ')}`
               : `unreachable: ${rules.message}`;
-      return `${repoName(repo)}  ${repo.forge}  ${state}\n`;
+      return `${repoHostPath(repo)}  ${repo.forge}  ${state}\n`;
     })
     .join('');
 }

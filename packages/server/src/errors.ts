@@ -2,8 +2,6 @@ import { describeError, redactSecrets } from '@kanbai/forges';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
-export { RefusalError, loginCommand, redactSecrets, refuse } from '@kanbai/forges';
-
 /** Body of every error response: `{ error: { code, message, details } }`. */
 export interface ErrorBody {
   readonly error: {
@@ -66,7 +64,7 @@ const NOT_FOUND_REFUSALS: ReadonlySet<string> = new Set(['task-not-found', 'spri
  * request conflicts with the current state: not followed, already blocked, assigned to someone
  * else).
  */
-export function refusalStatus(code: string): 404 | 409 | 422 {
+function refusalStatus(code: string): 404 | 409 | 422 {
   if (NOT_FOUND_REFUSALS.has(code)) return 404;
   return UNPROCESSABLE_REFUSALS.has(code) ? 422 : 409;
 }
@@ -131,7 +129,7 @@ export function errorResponse(error: unknown, log: (message: string) => void): E
 
 /** Status of a known error other than a rate limit. */
 function statusOf(category: 'refusal' | 'forge' | 'config', code: string): ContentfulStatusCode {
-  if (category === 'refusal') return code === 'label-case-conflict' ? 409 : refusalStatus(code);
+  if (category === 'refusal') return refusalStatus(code);
   if (category === 'config') return 500;
   if (code === 'forge-auth') return 401;
   if (code === 'forge-forbidden') return 403;

@@ -2,8 +2,8 @@
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { RouterLink } from 'vue-router';
 import { ApiError } from '../api.js';
-import { repoKey, repoNames } from '../components/backlog/backlog.js';
-import type { FollowedRepository } from '../components/repositories/repositories.js';
+import { repoNames } from '../components/backlog/backlog.js';
+import { repoHostPath, type FollowedRepository } from '../components/repositories/repositories.js';
 import {
   approvalsLabel,
   hideApprovedFromQuery,
@@ -18,7 +18,9 @@ import AppIcon from '../components/ui/AppIcon.vue';
 import AppPill from '../components/ui/AppPill.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 import { useApi } from '../composables/useApi.js';
+import { useLatestRequest } from '../composables/useLatestRequest.js';
 import { useQueryState } from '../composables/useQueryState.js';
 
 /**
@@ -41,21 +43,21 @@ const hideApproved = useQueryState<boolean>({
 });
 const names = computed(() => repoNames(repos.value));
 
-let latest = 0;
+/** A newer read (the toggle changed meanwhile) wins. */
+const reviewReads = useLatestRequest();
 
 async function loadReviews(): Promise<void> {
-  const request = ++latest;
+  const isLatest = reviewReads.begin();
   let body;
   try {
     body = await reviews.send((api) =>
       api.api.reviews.$get({ query: hideApprovedToQuery(hideApproved.value) }),
     );
   } catch (error) {
-    if (request === latest) loadError.value = ApiError.from(error);
+    if (isLatest()) loadError.value = ApiError.from(error);
     return;
   }
-  // A newer request (the toggle changed meanwhile) wins.
-  if (request !== latest) return;
+  if (!isLatest()) return;
   loadError.value = null;
   items.value = body.items;
   warnings.value = body.warnings;
@@ -103,33 +105,17 @@ onMounted(() => {
       />
     </div>
 
-    <div
-      v-if="warnings.length > 0"
+    <WarningList
+      :title="
+        warnings.length === 1
+          ? 'One repository cannot be read: its requests are missing.'
+          : `${warnings.length} repositories cannot be read: their requests are missing.`
+      "
+      :warnings="warnings"
+      item-testid="repo-warning"
       role="alert"
-      class="flex items-start gap-2.5 rounded-control border border-border bg-warning-soft px-3 py-2 text-[13px] text-warning-text"
       data-testid="repo-warnings"
-    >
-      <AppIcon name="alert" class="mt-0.5" />
-      <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <p class="m-0 font-semibold">
-          {{
-            warnings.length === 1
-              ? 'One repository cannot be read: its requests are missing.'
-              : `${warnings.length} repositories cannot be read: their requests are missing.`
-          }}
-        </p>
-        <ul class="m-0 list-none p-0">
-          <li
-            v-for="warning in warnings"
-            :key="`${repoKey(warning.repo)} ${warning.code}`"
-            data-testid="repo-warning"
-            :data-code="warning.code"
-          >
-            {{ warning.message }}
-          </li>
-        </ul>
-      </div>
-    </div>
+    />
     <ErrorBanner v-if="loadError" :error="loadError" title="The requests cannot be read." />
 
     <p v-if="items === null && reviews.loading.value" class="m-0 text-[13px] text-text-muted">
@@ -192,7 +178,7 @@ onMounted(() => {
             }}</span>
             <span class="text-[11px] text-text-muted">
               <span data-testid="review-repo">{{
-                names.get(repoKey(item.repo)) ?? repoKey(item.repo)
+                names.get(repoHostPath(item.repo)) ?? repoHostPath(item.repo)
               }}</span>
               <span class="ml-1" data-testid="review-number">{{ requestNumber(item) }}</span>
               · by <span data-testid="review-author">@{{ item.author }}</span> · opened

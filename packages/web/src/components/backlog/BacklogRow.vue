@@ -3,25 +3,17 @@ import { computed, ref, useId, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { ApiError, type ApiClient } from '../../api.js';
 import { useApi, type ApiResponse } from '../../composables/useApi.js';
-import { createWriteQueue, useOptimisticField } from '../../composables/useOptimisticField.js';
 import AppIcon from '../ui/AppIcon.vue';
 import AppPill from '../ui/AppPill.vue';
 import { PILL_CHEVRON, PILL_SELECT, PILL_TONES } from '../ui/pill.js';
 import SaveStatus from '../ui/SaveStatus.vue';
 import { inActiveSprint as inActive } from './sprint-actions.js';
-import type { TaskBody } from '../task/task.js';
+import { taskPath, type TaskBody } from '../task/task.js';
+import { useTaskFieldWrites } from '../task/useTaskFieldWrites.js';
 import UserAvatar from '../ui/UserAvatar.vue';
-import {
-  PRIORITIES,
-  parseStoryPoints,
-  priorityOf,
-  repoKey,
-  rowState,
-  taskParam,
-  taskRoute,
-  type BacklogItem,
-  type Priority,
-} from './backlog.js';
+import { PRIORITIES, priorityOf, rowState, type BacklogItem, type Priority } from './backlog.js';
+import { parseStoryPoints } from '../../decimal.js';
+import { repoHostPath } from '../repositories/repositories.js';
 
 /**
  * One task of the backlog (v1 `BacklogView` row, without drag and drop). The whole card opens
@@ -93,43 +85,7 @@ async function write(request: (api: ApiClient) => Promise<ApiResponse<TaskBody>>
 }
 
 // The fields of the row write one after the other, so that the forge ends with the last values.
-const queue = createWriteQueue();
-
-const priority = useOptimisticField(
-  () => props.item.priority,
-  (value: Priority) =>
-    write((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].priority.$put({
-        param: taskParam(props.item),
-        json: { priority: value },
-      }),
-    ),
-  { queue },
-);
-
-const type = useOptimisticField(
-  () => props.item.type,
-  (value: string | null) =>
-    write((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].type.$put({
-        param: taskParam(props.item),
-        json: { type: value ?? '' },
-      }),
-    ),
-  { queue },
-);
-
-const points = useOptimisticField(
-  () => props.item.estimate,
-  (value: number | null) =>
-    write((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}']['story-points'].$put({
-        param: taskParam(props.item),
-        json: { storyPoints: value },
-      }),
-    ),
-  { queue },
-);
+const { priority, type, storyPoints: points } = useTaskFieldWrites(() => props.item, write);
 
 /** The repository's types, plus the task's own when `.kanbai.yaml` does not list it. */
 const typeOptions = computed(() => {
@@ -149,7 +105,7 @@ const pointsInvalid = ref(false);
 
 function commitPoints(): void {
   const parsed = parseStoryPoints(pointsText.value);
-  if (parsed === null) {
+  if (parsed === undefined || (parsed !== null && parsed < 0)) {
     pointsInvalid.value = true;
     emit(
       'failed',
@@ -159,7 +115,7 @@ function commitPoints(): void {
     setTimeout(() => (pointsInvalid.value = false), 2000);
     return;
   }
-  void points.set(parsed ?? null);
+  void points.set(parsed);
 }
 
 /**
@@ -194,7 +150,7 @@ function onRowClick(event: MouseEvent): void {
     if (!selectDisabled.value) emit('toggle', !props.selection.selected);
     return;
   }
-  const route = taskRoute(props.item.ref);
+  const route = taskPath(props.item.ref);
   if (event.metaKey || event.ctrlKey) {
     window.open(router.resolve(route).href, '_blank', 'noopener');
     return;
@@ -282,7 +238,7 @@ function onRowClick(event: MouseEvent): void {
 
     <div class="flex min-w-48 flex-1 flex-col">
       <RouterLink
-        :to="taskRoute(item.ref)"
+        :to="taskPath(item.ref)"
         :target="selection === undefined ? undefined : '_blank'"
         :rel="selection === undefined ? undefined : 'noopener'"
         class="truncate font-semibold text-text no-underline hover:underline"
@@ -291,7 +247,7 @@ function onRowClick(event: MouseEvent): void {
       >
       <span class="flex flex-wrap items-center gap-x-1.5 text-[11px] text-text-muted">
         <span
-          ><span data-testid="row-repo">{{ repoName ?? repoKey(item.repo) }}</span
+          ><span data-testid="row-repo">{{ repoName ?? repoHostPath(item.repo) }}</span
           ><span data-testid="row-number"> #{{ item.number }}</span></span
         >
         <AppPill v-if="inActiveSprint" tone="blue" data-testid="row-sprint">{{

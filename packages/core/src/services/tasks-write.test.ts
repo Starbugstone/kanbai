@@ -181,7 +181,7 @@ describe('createTask', () => {
     expect(issue.body).toBe(
       formatIssueBody({ description: '', definitionOfDone: valid.definitionOfDone }),
     );
-    // syncReadiness adds `ready` right after the creation.
+    // The readiness sync adds `ready` right after the creation.
     expect([...issue.labels].sort()).toEqual(['priority:normal', 'ready', 'type:documentation']);
     expect(result.task.ready).toBe(true);
   });

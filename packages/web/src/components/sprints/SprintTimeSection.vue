@@ -3,6 +3,7 @@ import type { InferResponseType } from 'hono/client';
 import { computed, reactive, shallowRef, watch } from 'vue';
 import { ApiError, type ApiClient } from '../../api.js';
 import { useApi } from '../../composables/useApi.js';
+import { useLatestRequest } from '../../composables/useLatestRequest.js';
 import { useRepoNames } from '../../composables/useRepoNames.js';
 import {
   formatDuration,
@@ -11,7 +12,7 @@ import {
   spreadWorkedHours,
 } from '../task/time.js';
 import ErrorBanner from '../ui/ErrorBanner.vue';
-import WarningList from './WarningList.vue';
+import WarningList from '../ui/WarningList.vue';
 import { repoNamer, sprintEndpoint } from './sprints.js';
 
 type TimeReport = InferResponseType<ReturnType<typeof sprintEndpoint>['time']['$get'], 200>;
@@ -32,19 +33,20 @@ const report = shallowRef<TimeReport | null>(null);
 const loadError = shallowRef<ApiError | null>(null);
 /** Hours worked typed per person, by lower-cased login. Kept in the page only. */
 const worked = reactive(new Map<string, string>());
-let latest = 0;
+/** Only the read of the current sprint number applies. */
+const timeReads = useLatestRequest();
 
 async function load(number: number): Promise<void> {
-  const request = ++latest;
+  const isLatest = timeReads.begin();
   try {
     const body = await timeApi.send((api: ApiClient) =>
       sprintEndpoint(api).time.$get({ param: { number: String(number) } }),
     );
-    if (request !== latest) return;
+    if (!isLatest()) return;
     report.value = body;
     loadError.value = null;
   } catch (failure) {
-    if (request !== latest) return;
+    if (!isLatest()) return;
     report.value = null;
     loadError.value = ApiError.from(failure);
   }
@@ -53,7 +55,7 @@ async function load(number: number): Promise<void> {
 watch(
   () => props.number,
   (number) => {
-    latest++;
+    timeReads.invalidate();
     report.value = null;
     loadError.value = null;
     worked.clear();

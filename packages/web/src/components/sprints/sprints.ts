@@ -1,7 +1,7 @@
 import type { InferRequestType, InferResponseType } from 'hono/client';
 import type { LocationQuery } from 'vue-router';
 import type { ApiClient } from '../../api.js';
-import type { RepoRef } from '../repositories/repositories.js';
+import { repoHostPath, type RepoRef } from '../repositories/repositories.js';
 import { STATUS_LABELS, STATUS_TONES, type TaskStatus } from '../task/task.js';
 import type { PillTone } from '../ui/pill.js';
 
@@ -17,7 +17,6 @@ export type SprintRepoWarning = SprintListBody['repoWarnings'][number];
 /** Body of `GET /api/sprints/:number/report`. */
 export type ReportBody = InferResponseType<SprintEndpoint['report']['$get'], 200>;
 export type ReportRow = ReportBody['rows'][number];
-export type ReportWarning = ReportBody['warnings'][number];
 export type RelevantComment = ReportRow['comments'][number];
 export type SprintTaskStatus = ReportRow['statusAtStart'];
 
@@ -28,7 +27,6 @@ export type ExportColumn = NonNullable<
 
 /** Body of `GET /api/sprints/:number/consistency`. */
 export type ConsistencyBody = InferResponseType<SprintEndpoint['consistency']['$get'], 200>;
-export type SprintMismatch = ConsistencyBody['mismatches'][number];
 
 /** The endpoints of one sprint in the typed client. */
 export function sprintEndpoint(api: ApiClient): SprintEndpoint {
@@ -89,9 +87,12 @@ export const COMMENT_KINDS: Readonly<Record<RelevantComment['kind'], string>> = 
   abandoned: 'Abandoned',
 };
 
-/** `group/web#12`, the reference of a report row. */
-export function rowRef(row: Pick<ReportRow, 'ref'>): string {
-  return `${row.ref.repo.path}#${String(row.ref.number)}`;
+/** `group/web#12`, the short reference shown to the user: `path#number`. */
+export function shortRef(ref: {
+  readonly repo: { readonly path: string };
+  readonly number: number;
+}): string {
+  return `${ref.repo.path}#${String(ref.number)}`;
 }
 
 /**
@@ -99,7 +100,7 @@ export function rowRef(row: Pick<ReportRow, 'ref'>): string {
  * that two followed repositories sharing a path never make the task screen refuse it.
  */
 export function rowKey(row: Pick<ReportRow, 'ref'>): string {
-  return `${row.ref.repo.host}/${rowRef(row)}`;
+  return `${row.ref.repo.host}/${shortRef(row.ref)}`;
 }
 
 type RepoRow = { readonly ref: { readonly repo: Pick<RepoRef, 'host' | 'path'> } };
@@ -120,11 +121,8 @@ export function repoNamer(
   }
   return ({ ref }) =>
     nameOf(ref.repo) ??
-    ((hosts.get(ref.repo.path)?.size ?? 0) > 1 ? repoFilterValue(ref.repo) : ref.repo.path);
+    ((hosts.get(ref.repo.path)?.size ?? 0) > 1 ? repoHostPath(ref.repo) : ref.repo.path);
 }
-
-/** Story points totals of a sprint, as `GET /api/sprints?totals=true` gives them. */
-export type SprintTotals = NonNullable<Sprint['totals']>;
 
 // ---------------------------------------------------------------------------------------------
 // Filters
@@ -188,11 +186,6 @@ export function reportFiltersToQuery(filters: ReportFilters): Record<string, str
 
 export function hasReportFilters(filters: ReportFilters): boolean {
   return REPORT_FILTER_KEYS.some((key) => filters[key] !== undefined);
-}
-
-/** `host/path`, the value of the repository filter. */
-export function repoFilterValue(repo: Pick<RepoRef, 'host' | 'path'>): string {
-  return `${repo.host}/${repo.path}`;
 }
 
 /** The warnings, each message once: the report and the consistency check repeat some. */

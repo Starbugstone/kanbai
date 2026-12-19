@@ -51,6 +51,8 @@ interface Options {
   items?: unknown[];
   warnings?: unknown[];
   repos?: unknown;
+  /** Answers `GET /api/reviews` instead of the items and warnings above. */
+  reviews?: (url: URL) => Response | Promise<Response>;
 }
 
 async function mountView(path = '/reviews', options: Options = {}) {
@@ -60,6 +62,7 @@ async function mountView(path = '/reviews', options: Options = {}) {
     'GET /api/reviews': (request) => {
       const url = new URL(request.url);
       urls.push(url);
+      if (options.reviews) return options.reviews(url);
       const items = (options.items ?? ITEMS) as ReturnType<typeof review>[];
       const hide = url.searchParams.get('hideApproved') === 'true';
       return Response.json({
@@ -161,6 +164,60 @@ describe('ReviewsView', () => {
       'One repository cannot be read: its requests are missing.',
     );
     expect(wrapper.get('[data-testid="repo-warning"]').attributes('data-code')).toBe('unreachable');
+  });
+
+  it('shows the answer of the latest request when an older one answers last', async () => {
+    let releaseFirst: (response: Response) => void = () => undefined;
+    const { wrapper } = await mountView('/reviews', {
+      reviews: (url) =>
+        url.searchParams.get('hideApproved') === 'true'
+          ? Response.json({ items: [ITEMS[0]], warnings: [] })
+          : new Promise<Response>((resolve) => (releaseFirst = resolve)),
+    });
+
+    await wrapper.get('[data-testid="reviews-hide-approved"]').setValue(true);
+    await flushPromises();
+    releaseFirst(Response.json({ items: ITEMS, warnings: [] }));
+    await flushPromises();
+
+    expect(refs(wrapper)).toEqual(['acme/api#12']);
+  });
+
+  it('ignores the failure of an older request once a newer one answered', async () => {
+    let releaseFirst: (response: Response) => void = () => undefined;
+    const { wrapper } = await mountView('/reviews', {
+      reviews: (url) =>
+        url.searchParams.get('hideApproved') === 'true'
+          ? Response.json({ items: [ITEMS[0]], warnings: [] })
+          : new Promise<Response>((resolve) => (releaseFirst = resolve)),
+    });
+
+    await wrapper.get('[data-testid="reviews-hide-approved"]').setValue(true);
+    await flushPromises();
+    releaseFirst(
+      Response.json(
+        { error: { code: 'forge-error', message: 'GitHub answered 502.' } },
+        { status: 502 },
+      ),
+    );
+    await flushPromises();
+
+    expect(refs(wrapper)).toEqual(['acme/api#12']);
+    expect(wrapper.find('[role="alert"][data-code="forge-error"]').exists()).toBe(false);
+  });
+
+  it('shows why the requests cannot be read', async () => {
+    const { wrapper } = await mountView('/reviews', {
+      reviews: () =>
+        Response.json(
+          { error: { code: 'forge-auth', message: 'GitHub refused the token.' } },
+          { status: 401 },
+        ),
+    });
+
+    const alert = wrapper.get('[role="alert"][data-code="forge-auth"]');
+    expect(alert.text()).toContain('The requests cannot be read.');
+    expect(alert.text()).toContain('GitHub refused the token.');
   });
 
   it('sends to the Repositories screen when no repository is followed', async () => {

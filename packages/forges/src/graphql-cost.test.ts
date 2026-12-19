@@ -6,7 +6,7 @@ import {
   GITHUB_OPEN_ISSUES_PAGE_QUERY,
   GITHUB_TASK_BUNDLE_QUERY,
   githubBatchQuery,
-} from './github/github-forge.js';
+} from './github/queries.js';
 import {
   GITLAB_BATCH_PROJECTS,
   GITLAB_BATCH_SHAPES,
@@ -21,14 +21,13 @@ import {
   GITLAB_TASK_BUNDLE_QUERY,
   GITLAB_TASK_BUNDLE_QUERY_WITH_STATUS,
   gitlabBatchQuery,
-} from './gitlab/client.js';
+} from './gitlab/queries.js';
 import {
   GITHUB_NODE_LIMIT,
   GITLAB_COMPLEXITY_LIMIT,
   compactQuery,
   githubNodeCount,
   gitlabComplexity,
-  selectAnswer,
 } from './graphql-cost.js';
 
 describe('githubNodeCount', () => {
@@ -188,43 +187,5 @@ describe('Bundle queries of the adapters', () => {
       expect(sent).not.toContain('\n');
       expect(sent.length).toBeLessThan(10_000);
     }
-  });
-});
-
-describe('selectAnswer', () => {
-  it('keeps what the query asks, under its aliases, without the fields left out by directives', () => {
-    const query = `query Q($withLabels: Boolean!) {
-      a0: project(fullPath: "x") {
-        id
-        labels @include(if: $withLabels) { nodes { title } }
-        notes @skip(if: true) { nodes { body } }
-        issues { nodes { ...Issue } }
-      }
-    }
-    fragment Issue on Issue { iid milestone { title } }`;
-    const data = {
-      a0: {
-        id: 'gid://gitlab/Project/7',
-        fullPath: 'group/web',
-        labels: { nodes: [{ title: 'bug', color: '#fff' }] },
-        notes: { nodes: [] },
-        issues: {
-          nodes: [
-            { iid: '1', title: 'Task', milestone: { title: 'Sprint 4', groupMilestone: true } },
-          ],
-        },
-      },
-      a1: { id: 'gid://gitlab/Project/8' },
-    };
-
-    expect(selectAnswer(query, { withLabels: false }, data)).toEqual({
-      a0: {
-        id: 'gid://gitlab/Project/7',
-        issues: { nodes: [{ iid: '1', milestone: { title: 'Sprint 4' } }] },
-      },
-    });
-    expect(selectAnswer(query, { withLabels: true }, data)).toMatchObject({
-      a0: { labels: { nodes: [{ title: 'bug' }] } },
-    });
   });
 });

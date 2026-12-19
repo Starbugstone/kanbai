@@ -1,10 +1,11 @@
 import { parseSprintName, sprintName } from '../domain/sprint-records.js';
 import type { RepoRef } from '../domain/types.js';
-import type { ForgeMilestone } from '../forge/forge-client.js';
-import type { RepoWarning } from './common.js';
+import type { ForgeClient, ForgeMilestone } from '../forge/forge-client.js';
+import { refusal, type Limiter, type Refusal, type RepoWarning } from './common.js';
 
 // The sprint model shared by the sprint services and the task reads: sprint types, milestone
-// titles and the active sprint rule. This module imports no service but `common`.
+// titles, the active sprint rule and the wiring of the sprint service parts. This module imports
+// no service but `common`.
 
 /** State of a sprint across repositories: every milestone open, every one closed, or both. */
 export type SprintState = 'active' | 'closed' | 'mixed';
@@ -77,6 +78,39 @@ export interface ClosingSprintsRead {
   readonly repos: readonly RepoRef[];
   /** Milestones by `repoKey`, for every repository that could be read. */
   readonly milestones: ReadonlyMap<string, readonly ForgeMilestone[]>;
+}
+
+/** The wiring the sprint service gives its parts (closing, reports, time, start). */
+export interface SprintContext {
+  /** Reads the sprints, reporting unreadable repositories as warnings. */
+  readonly readSprints: () => Promise<ClosingSprintsRead>;
+  /** Reads the sprints; throws when a repository cannot be read. */
+  readonly readAllSprints: () => Promise<ClosingSprintsRead>;
+  /** The client of a followed repository. */
+  readonly clientOf: (repo: RepoRef) => ForgeClient;
+  readonly limit: Limiter;
+  /** Current time, ISO 8601: the end of the time tracked in the sprint. */
+  readonly now: () => string;
+  /** Today, in the time zone of the dates KanbAI writes. */
+  readonly today: () => string;
+  /** IANA time zone of the working hours, the system one when left out. */
+  readonly timeZone?: string | undefined;
+}
+
+export type SprintNotFoundRefusal = Refusal<'sprint-not-found', { readonly sprint: number }>;
+
+/** Sprint `number` of a sprint read, else the `sprint-not-found` refusal. */
+export function findSprint(
+  read: Pick<ClosingSprintsRead, 'sprints' | 'team'>,
+  number: number,
+): { readonly ok: true; readonly sprint: Sprint } | SprintNotFoundRefusal {
+  const sprint = read.sprints.find((candidate) => candidate.number === number);
+  if (sprint !== undefined) return { ok: true, sprint };
+  return refusal(
+    'sprint-not-found',
+    `No followed repository has a ${sprintMilestoneTitle(number, read.team)} milestone.`,
+    { sprint: number },
+  );
 }
 
 /** Title of the milestone of sprint `n` of `team`: its sprint name (`Sprint 12 · api`). */

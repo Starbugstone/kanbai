@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useApi, type ApiResponse } from '../../composables/useApi.js';
-import { createWriteQueue, useOptimisticField } from '../../composables/useOptimisticField.js';
+import { useOptimisticField } from '../../composables/useOptimisticField.js';
 import { ApiError, type ApiClient } from '../../api.js';
-import { parseDecimal } from '../../decimal.js';
+import { parseStoryPoints } from '../../decimal.js';
 import AppButton from '../ui/AppButton.vue';
 import AppPill from '../ui/AppPill.vue';
 import { sprintTitle } from '../sprint/sprint.js';
@@ -11,9 +11,8 @@ import ErrorBanner from '../ui/ErrorBanner.vue';
 import LoginCombobox from './LoginCombobox.vue';
 import SaveStatus from '../ui/SaveStatus.vue';
 import UserAvatar from '../ui/UserAvatar.vue';
+import { PRIORITIES } from '../backlog/backlog.js';
 import {
-  PRIORITIES,
-  PRIORITY_LABELS,
   taskEndpoint,
   taskParam,
   type ForgeUser,
@@ -21,6 +20,7 @@ import {
   type TaskBody,
   type TaskDetail,
 } from './task.js';
+import { useTaskFieldWrites } from './useTaskFieldWrites.js';
 
 /**
  * Side panel of the task detail: type, team (in a repository shared by several teams), priority,
@@ -56,43 +56,13 @@ async function write(request: (api: ApiClient) => Promise<ApiResponse<TaskBody>>
 
 // The fields write one after the other: the answer to the last write, read after every other
 // write, is the one shown.
-const queue = createWriteQueue();
-
-const type = useOptimisticField(
-  () => props.task.type,
-  (value: string | null) =>
-    write((api) =>
-      taskEndpoint(api).type.$put({ param: taskParam(props.task), json: { type: value ?? '' } }),
-    ),
-  { queue },
-);
+const { type, priority, storyPoints, queue } = useTaskFieldWrites(() => props.task, write);
 
 const team = useOptimisticField(
   () => props.task.team,
   (value: string | null) =>
     write((api) =>
       taskEndpoint(api).team.$put({ param: taskParam(props.task), json: { team: value ?? '' } }),
-    ),
-  { queue },
-);
-
-const priority = useOptimisticField(
-  () => props.task.priority,
-  (value: Priority) =>
-    write((api) =>
-      taskEndpoint(api).priority.$put({ param: taskParam(props.task), json: { priority: value } }),
-    ),
-  { queue },
-);
-
-const storyPoints = useOptimisticField(
-  () => props.task.estimate,
-  (value: number | null) =>
-    write((api) =>
-      taskEndpoint(api)['story-points'].$put({
-        param: taskParam(props.task),
-        json: { storyPoints: value },
-      }),
     ),
   { queue },
 );
@@ -134,14 +104,14 @@ watch(
 
 function commitStoryPoints(): void {
   const text = pointsText.value.trim();
-  const value = parseDecimal(text);
-  if (text !== '' && value === undefined) {
+  const value = parseStoryPoints(text);
+  if (value === undefined) {
     error.value = new ApiError(0, 'invalid-story-points', `"${text}" is not a number.`);
     pointsText.value = storyPoints.value.value === null ? '' : String(storyPoints.value.value);
     return;
   }
   // A negative value is sent as is: the server explains the refusal.
-  void storyPoints.set(value ?? null);
+  void storyPoints.set(value);
 }
 
 const onSelect = (event: Event): string =>
@@ -258,8 +228,8 @@ const fieldClass =
             data-testid="field-priority"
             @change="priority.set(onSelect($event) as Priority)"
           >
-            <option v-for="key in PRIORITIES" :key="key" :value="key">
-              {{ PRIORITY_LABELS[key] }}
+            <option v-for="choice in PRIORITIES" :key="choice.value" :value="choice.value">
+              {{ choice.label }}
             </option>
           </select>
           <SaveStatus

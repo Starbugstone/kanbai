@@ -350,6 +350,25 @@ describe('BacklogView', () => {
     expect(router.currentRoute.value.query).toEqual({});
   });
 
+  it('says when no repository is followed, with a link to Repositories', async () => {
+    const { wrapper } = await mountView('/backlog', {
+      items: [],
+      routes: { 'GET /api/repos': cachedOnly(() => Response.json({ repos: [] })) },
+    });
+
+    const empty = wrapper.get('[data-testid="backlog-empty"]');
+    expect(empty.text()).toContain('No repository followed');
+    expect(empty.get('a').attributes('href')).toBe('/repositories');
+  });
+
+  it('says when the followed repositories have no open issue', async () => {
+    const { wrapper } = await mountView('/backlog', { items: [] });
+
+    const empty = wrapper.get('[data-testid="backlog-empty"]');
+    expect(empty.text()).toContain('The backlog is empty');
+    expect(empty.text()).toContain('No open issue in the followed repositories.');
+  });
+
   it('warns about repositories in error, with a link to Repositories', async () => {
     const { wrapper } = await mountView('/backlog', {
       warnings: [

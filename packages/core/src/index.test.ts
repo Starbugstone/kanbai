@@ -99,7 +99,7 @@ describe('@kanbai/core', () => {
   });
 
   it('exports the readiness service', () => {
-    for (const name of ['computeReady', 'readReadiness', 'syncReadiness', 'localDate']) {
+    for (const name of ['computeReady', 'readReadiness', 'writeReadiness', 'localDate']) {
       expect(core, name).toHaveProperty(name);
     }
   });

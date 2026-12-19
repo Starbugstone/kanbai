@@ -1,6 +1,6 @@
-import { resolveRepoFilter, type RepoRef, type TaskRef } from '@kanbai/core';
+import { refuse, resolveRepoFilter, type RepoRef, type TaskRef } from '@kanbai/core';
 import { InvalidRepoUrlError, parseRepoUrl } from '@kanbai/forges';
-import { UsageError, refuse } from './errors.js';
+import { UsageError } from './errors.js';
 
 /** `<repo>#<number>`, where `<repo>` is a repository path, prefixed with its host when needed. */
 const TASK_REF = /^(.+)#(\d+)$/;
@@ -50,13 +50,16 @@ function looksLikeUrl(input: string): boolean {
 }
 
 function urlToHostPath(input: string): string {
+  const { host, path } = repoLocation(input, 'invalid-repo');
+  return `${host}/${path}`;
+}
+
+/** The host and path of a repository URL; a usage error with `code` when it cannot be read. */
+export function repoLocation(input: string, code: string): { host: string; path: string } {
   try {
-    const { host, path } = parseRepoUrl(input);
-    return `${host}/${path}`;
+    return parseRepoUrl(input);
   } catch (error) {
-    if (error instanceof InvalidRepoUrlError) {
-      throw new UsageError('invalid-repo', error.message);
-    }
+    if (error instanceof InvalidRepoUrlError) throw new UsageError(code, error.message);
     throw error;
   }
 }

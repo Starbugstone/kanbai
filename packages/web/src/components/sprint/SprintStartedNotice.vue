@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import AppIcon from '../ui/AppIcon.vue';
-import { repoKey } from '../backlog/backlog.js';
+import { repoHostPath } from '../repositories/repositories.js';
 import { sprintTitle, type StartedSprint } from './sprint.js';
 
 /**
@@ -30,20 +30,20 @@ const taskRepoCount = computed(
       {{ taskRepoCount === 1 ? 'repository' : 'repositories' }}.
     </p>
     <ul class="m-0 pl-5">
-      <li v-for="entry in started.repos" :key="repoKey(entry.repo)">
+      <li v-for="entry in started.repos" :key="repoHostPath(entry.repo)">
         <template v-if="entry.selected.length > 0">
-          {{ repoKey(entry.repo) }}: {{ entry.assigned.length }} task{{
+          {{ repoHostPath(entry.repo) }}: {{ entry.assigned.length }} task{{
             entry.assigned.length === 1 ? '' : 's'
           }}
           attached{{ entry.milestoneCreated ? ', milestone created' : '' }}
         </template>
         <template v-else-if="entry.milestoneCreated">
-          {{ repoKey(entry.repo) }}: milestone created
+          {{ repoHostPath(entry.repo) }}: milestone created
         </template>
         <template v-else-if="!entry.complete">
-          {{ repoKey(entry.repo) }}: milestone not created
+          {{ repoHostPath(entry.repo) }}: milestone not created
         </template>
-        <template v-else>{{ repoKey(entry.repo) }}: already up to date</template>
+        <template v-else>{{ repoHostPath(entry.repo) }}: already up to date</template>
       </li>
     </ul>
     <ul

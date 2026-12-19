@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { unwrap } from '@kanbai/core';
 import type { Services } from '@kanbai/forges';
 import { validate } from '../validation.js';
-import { unwrap } from './shared.js';
 
 /** A team key of `.kanbai.yaml`; a blank key or null removes the team. */
 const teamBody = z.strictObject({ team: z.string().nullable() });

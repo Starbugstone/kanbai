@@ -2,7 +2,7 @@ import type { InferResponseType } from 'hono/client';
 import { z } from 'zod';
 import type { ApiClient } from '../../api.js';
 import type { PillTone } from '../ui/pill.js';
-import { FORGE_NAMES, type RepoRef } from '../repositories/repositories.js';
+import { FORGE_NAMES, repoHostPath, type RepoRef } from '../repositories/repositories.js';
 import { sprintTitle } from '../sprint/sprint.js';
 
 type TaskEndpoint = ApiClient['api']['tasks'][':host'][':path{.+}'][':number{[1-9][0-9]*}'];
@@ -83,7 +83,7 @@ const normalize = (text: string) =>
  */
 export function matchRepos(name: string, followed: readonly RepoRef[]): RepoRef[] {
   const wanted = normalize(name);
-  const byHost = followed.filter((repo) => normalize(`${repo.host}/${repo.path}`) === wanted);
+  const byHost = followed.filter((repo) => normalize(repoHostPath(repo)) === wanted);
   return byHost.length > 0 ? byHost : followed.filter((repo) => normalize(repo.path) === wanted);
 }
 
@@ -101,15 +101,6 @@ export const STATUS_TONES: Readonly<Record<TaskStatus, PillTone>> = {
   done: 'success',
   abandoned: 'neutral',
 };
-
-export const PRIORITY_LABELS: Readonly<Record<Priority, string>> = {
-  critical: 'Critical',
-  high: 'High',
-  normal: 'Normal',
-  low: 'Low',
-};
-
-export const PRIORITIES: readonly Priority[] = ['critical', 'high', 'normal', 'low'];
 
 /** "Open on GitHub" / "Open on GitLab". */
 export function forgeLinkLabel(repo: RepoRef): string {

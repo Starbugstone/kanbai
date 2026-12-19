@@ -2,14 +2,13 @@
 import { computed, onMounted, shallowRef } from 'vue';
 import { RouterLink } from 'vue-router';
 import ReportFilterBar from '../components/sprints/ReportFilterBar.vue';
-import WarningList from '../components/sprints/WarningList.vue';
 import {
   COMMENT_KINDS,
   SPRINT_STATES,
   hasReportFilters,
   repoNamer,
   rowKey,
-  rowRef,
+  shortRef,
   sprintDates,
   sprintEndpoint,
   statusLabel,
@@ -25,6 +24,7 @@ import AppIcon from '../components/ui/AppIcon.vue';
 import AppPill from '../components/ui/AppPill.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 import { useApi } from '../composables/useApi.js';
 
 /**
@@ -39,7 +39,7 @@ const consistencyApi = useApi();
 const consistency = shallowRef<ConsistencyBody | null>(null);
 
 const rows = computed(() => report.value?.rows ?? []);
-const { nameOf } = useRepoNames();
+const { nameOf, repoLabel } = useRepoNames();
 const repoName = computed(() => repoNamer(rows.value, nameOf));
 const totals = computed(
   () => report.value?.totals ?? { plannedSp: 0, doneSp: null, notPlannedDoneSp: 0 },
@@ -92,7 +92,7 @@ onMounted(async () => {
       </RouterLink>
     </div>
     <p v-if="sprint" class="m-0 text-xs text-text-muted" data-testid="sprint-repos">
-      {{ sprint.repos.map(({ repo }) => nameOf(repo) ?? `${repo.host}/${repo.path}`).join(' · ') }}
+      {{ sprint.repos.map(({ repo }) => repoLabel(repo)).join(' · ') }}
     </p>
 
     <ReportFilterBar
@@ -143,7 +143,7 @@ onMounted(async () => {
           :key="rowKey(row)"
           class="flex flex-col gap-2 rounded-card border border-border bg-surface px-3.5 py-3"
           data-testid="sprint-task"
-          :data-ref="rowRef(row)"
+          :data-ref="shortRef(row.ref)"
         >
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-mono text-xs text-text-muted"

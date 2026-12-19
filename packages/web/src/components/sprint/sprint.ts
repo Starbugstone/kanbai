@@ -1,22 +1,12 @@
 import type { InferResponseType } from 'hono/client';
 import { z } from 'zod';
 import type { ApiClient } from '../../api.js';
-import { parseDecimal } from '../../decimal.js';
 import type { BacklogItem } from '../backlog/backlog.js';
+import { repoKey, repoRefSchema } from '../repositories/repositories.js';
 
-type SprintsBody = InferResponseType<ApiClient['api']['sprints']['$get'], 200>;
-
-/** A sprint of `GET /api/sprints`. */
-export type Sprint = SprintsBody['sprints'][number];
 /** `POST /api/sprints/preview`: the checks of a sprint start, nothing written. */
 export type StartPreview = InferResponseType<ApiClient['api']['sprints']['preview']['$post'], 200>;
-export type SelectionCheck = StartPreview['selections'][number];
 export type StartWarning = StartPreview['warnings'][number];
-const repoRefSchema = z.object({
-  forge: z.enum(['github', 'gitlab']),
-  host: z.string(),
-  path: z.string(),
-});
 
 const startWarningSchema = z.discriminatedUnion('code', [
   z.object({
@@ -85,15 +75,6 @@ export function selectionBlockers(
   return blockers;
 }
 
-/**
- * Planned story points typed by the user: null when empty, a number when it reads as one (the
- * server refuses negative values and values above the estimate), `undefined` when it does not.
- */
-export function parsePlanned(text: string): number | null | undefined {
-  if (text.trim() === '') return null;
-  return parseDecimal(text);
-}
-
 /** The task body of the sprint routes: `{ repo: { host, path }, number }`. */
 export function taskBody(item: {
   readonly repo: Pick<BacklogItem['repo'], 'host' | 'path'>;
@@ -107,11 +88,7 @@ export function sameTask(
   a: { readonly repo: { readonly host: string; readonly path: string }; readonly number: number },
   b: { readonly repo: { readonly host: string; readonly path: string }; readonly number: number },
 ): boolean {
-  return (
-    a.number === b.number &&
-    a.repo.host.toLowerCase() === b.repo.host.toLowerCase() &&
-    a.repo.path.toLowerCase() === b.repo.path.toLowerCase()
-  );
+  return a.number === b.number && repoKey(a.repo) === repoKey(b.repo);
 }
 
 /** Mean of the planned Done SP of the capacity history, null without a closed sprint. */

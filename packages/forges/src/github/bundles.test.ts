@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { instantSleep } from '../../test/fixture-fetch.js';
 import { aliasesOf, page, routeFetch, type RoutedRequest } from '../../test/route-fetch.js';
 import { GITHUB_NODE_LIMIT, githubNodeCount } from '../graphql-cost.js';
-import { createGitHubForge } from './github-forge.js';
+import { createGitHubClient } from './client.js';
 
 const RULES = 'version: 1\ntypes:\n  bugfix: { storyPoints: optional }\n';
 const AT = '2026-11-02T09:00:00Z';
@@ -78,9 +78,9 @@ function forge(route: (request: RoutedRequest) => object | Response | undefined)
     }
     return route(request);
   });
-  const client = createGitHubForge({
+  const client = createGitHubClient({
     host: 'github.com',
-    token: 'ghp_test',
+    token: () => Promise.resolve('ghp_test'),
     fetch: mock.fetch,
     retry: { sleep: instantSleep([]) },
   });
