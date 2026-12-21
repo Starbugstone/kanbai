@@ -5,13 +5,7 @@ import { deriveTask } from '../domain/task.js';
 import type { IssueSnapshot } from '../domain/types.js';
 import { createFakeForge, type FakeForge } from '../forge/fake-forge.js';
 import type { ForgeClient } from '../forge/forge-client.js';
-import {
-  computeReady,
-  localDate,
-  readReadiness,
-  syncReadiness,
-  type ReadyBlockerCode,
-} from './readiness.js';
+import { computeReady, readReadiness, writeReadiness, type ReadyBlockerCode } from './readiness.js';
 
 const RULES: RepoRules = {
   version: 1,
@@ -120,18 +114,6 @@ describe('computeReady', () => {
   });
 });
 
-describe('localDate', () => {
-  it('writes the calendar date of the time zone', () => {
-    expect(localDate('2026-11-28T23:30:00.000Z', 'UTC')).toBe('2026-11-28');
-    expect(localDate('2026-11-28T23:30:00.000Z', 'Europe/Paris')).toBe('2026-11-29');
-    expect(localDate('2026-11-28T03:30:00.000Z', 'America/New_York')).toBe('2026-11-27');
-  });
-
-  it('rejects an invalid timestamp', () => {
-    expect(() => localDate('yesterday')).toThrow(RangeError);
-  });
-});
-
 const WRITE_METHODS = [
   'createIssue',
   'updateIssue',
@@ -139,7 +121,6 @@ const WRITE_METHODS = [
   'removeLabels',
   'createLabel',
   'createComment',
-  'updateComment',
   'createMilestone',
   'updateMilestone',
 ] as const satisfies readonly (keyof ForgeClient)[];
@@ -166,11 +147,15 @@ function spyWrites(forge: ForgeClient) {
   return WRITE_METHODS.map((method) => vi.spyOn(forge, method));
 }
 
+/** Reads the issue, computes its readiness and writes the `ready` label, as the services do. */
 async function sync(forge: FakeForge, rules: RepoRules = RULES) {
-  return syncReadiness(forge, REPO, await forge.getIssue(REPO, 12), rules);
+  const issue = await forge.getIssue(REPO, 12);
+  const readiness = readReadiness(issue, rules);
+  await writeReadiness(forge, REPO, issue, readiness);
+  return readiness;
 }
 
-describe('syncReadiness', () => {
+describe('readReadiness and writeReadiness', () => {
   it('adds `ready` to a Ready task, removes it once the task is not Ready', async () => {
     const forge = forgeWithIssue();
     expect(await sync(forge)).toEqual({ ready: true, reasons: [] });

@@ -516,7 +516,7 @@ describe('last update', () => {
 });
 
 describe('comments', () => {
-  it('creates, lists and updates comments', async () => {
+  it('creates and lists comments, and edits one as someone did it on the forge', async () => {
     const forge = forgeWith({
       repos: [
         {
@@ -546,7 +546,7 @@ describe('comments', () => {
     expect(carols.id).not.toBe(mine.id);
 
     forge.advance(HOUR);
-    const updated = await forge.updateComment(REPO, mine.id, 'Mine, edited');
+    const updated = await forge.editCommentAsUser(REPO, mine.id, 'Mine, edited');
     expect(updated).toEqual({
       ...mine,
       body: 'Mine, edited',
@@ -562,7 +562,10 @@ describe('comments', () => {
 
   it('refuses an unknown comment', async () => {
     const forge = forgeWith({ repos: [{ path: REPO, issues: [{ title: 'a' }] }] });
-    await expectNotFound(forge.updateComment(REPO, '42', 'x'), /Comment 42 not found in acme\/api/);
+    await expectNotFound(
+      forge.editCommentAsUser(REPO, '42', 'x'),
+      /Comment 42 not found in acme\/api/,
+    );
   });
 
   it('deletes a comment as someone did it on the forge', async () => {

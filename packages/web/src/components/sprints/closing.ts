@@ -1,7 +1,8 @@
 import type { InferResponseType } from 'hono/client';
 import { z } from 'zod';
 import type { ApiClient } from '../../api.js';
-import { parseDecimal } from '../../decimal.js';
+import { canonicalStoryPoints, parseStoryPoints } from '@kanbai/sprint-planning';
+import { repoKey, repoRefSchema } from '../repositories/repositories.js';
 
 type Closing = ApiClient['api']['sprints']['active']['closing'];
 
@@ -12,7 +13,6 @@ export type ClosingTask = ClosingPreparation['tasks'][number];
 /** `POST /api/sprints/active/closing/validate`. */
 export type ClosingValidation = InferResponseType<Closing['validate']['$post'], 200>;
 export type ClosingCheck = ClosingValidation['checks'][number];
-export type HoursCheck = ClosingValidation['hoursChecks'][number];
 /** `POST /api/sprints/active/close`. */
 export type CloseResult = InferResponseType<
   ApiClient['api']['sprints']['active']['close']['$post'],
@@ -20,8 +20,11 @@ export type CloseResult = InferResponseType<
 >;
 export type RepoCloseProgress = CloseResult['repos'][number];
 
-/** Tolerance of the server when it compares story points (`CLOSING_SP_TOLERANCE`). */
-export const SP_TOLERANCE = 1e-9;
+/** Tolerance of the server when it compares story points (`SP_TOLERANCE` of `@kanbai/core`). */
+const SP_TOLERANCE = 1e-9;
+
+/** Class of the number cells of the closing table, in its header and in each task row. */
+export const NUMBER_CELL = 'px-3 py-2 text-right whitespace-nowrap tabular-nums';
 
 /** How long the form waits after the last keystroke before the server checks the entries. */
 export const VALIDATE_DELAY_MS = 300;
@@ -31,15 +34,7 @@ export function taskKey(ref: {
   readonly repo: { readonly host: string; readonly path: string };
   readonly number: number;
 }): string {
-  return `${ref.repo.host}/${ref.repo.path}#${String(ref.number)}`.toLowerCase();
-}
-
-/** `path#number`, the short reference shown to the user. */
-export function shortRef(ref: {
-  readonly repo: { readonly path: string };
-  readonly number: number;
-}): string {
-  return `${ref.repo.path}#${String(ref.number)}`;
+  return `${repoKey(ref.repo)}#${String(ref.number)}`;
 }
 
 /** What the user typed for one task. */
@@ -81,23 +76,6 @@ export function initialDraft(
 }
 
 /**
- * Story points typed in a field: `null` when empty, `undefined` when not a number (the field
- * says so, and the server is sent `null`). Negative numbers are kept, for the server to refuse.
- */
-export function parseSp(text: string): number | null | undefined {
-  if (text.trim() === '') return null;
-  return parseDecimal(text);
-}
-
-/**
- * The value as the server writes it, rounded to 6 decimals with `toFixed` like the canonical SP
- * format (`Math.round(value * 1e6)` rounds some values the other way, `0.1234565` among them).
- */
-function canonical(value: number): number {
-  return Number(value.toFixed(6));
-}
-
-/**
  * Story points of a field as the form sends them: 0 when fixed by the status (see `fixedSp`), else
  * what is typed, `null` when empty, `undefined` when not a number.
  */
@@ -106,7 +84,7 @@ export function entrySp(
   draft: EntryDraft,
   field: 'done' | 'remaining',
 ): number | null | undefined {
-  return fixedSp(task, field) ? 0 : parseSp(draft[field]);
+  return fixedSp(task, field) ? 0 : parseStoryPoints(draft[field]);
 }
 
 /**
@@ -120,7 +98,31 @@ export function localRevisedTotal(task: ClosingTask, draft: EntryDraft): number 
   if (done === null || done === undefined || remaining === null || remaining === undefined) {
     return null;
   }
-  return canonical(canonical(done) + canonical(remaining));
+  return canonicalStoryPoints(canonicalStoryPoints(done) + canonicalStoryPoints(remaining));
+}
+
+/**
+ * Done SP of the sprint as the capacity counts it, from what is typed: the planned tasks, and the
+ * Not planned ones apart. A task whose closing comment is posted counts with the Done SP it wrote;
+ * an empty field, one that is not a number or a negative one (refused at the closing) counts for
+ * nothing until it is corrected.
+ */
+export function doneTotals(
+  tasks: readonly ClosingTask[],
+  draftOf: (task: ClosingTask) => EntryDraft,
+): { plannedDoneSp: number; notPlannedDoneSp: number } {
+  let plannedDoneSp = 0;
+  let notPlannedDoneSp = 0;
+  for (const task of tasks) {
+    const done = task.closing === null ? entrySp(task, draftOf(task), 'done') : task.closing.doneSp;
+    if (done === null || done === undefined || done < 0) continue;
+    if (task.planned) plannedDoneSp += canonicalStoryPoints(done);
+    else notPlannedDoneSp += canonicalStoryPoints(done);
+  }
+  return {
+    plannedDoneSp: canonicalStoryPoints(plannedDoneSp),
+    notPlannedDoneSp: canonicalStoryPoints(notPlannedDoneSp),
+  };
 }
 
 /**
@@ -158,11 +160,6 @@ export function plural(count: number, one: string, many: string): string {
   return `${String(count)} ${count === 1 ? one : many}`;
 }
 
-const repoRefSchema = z.object({
-  forge: z.enum(['github', 'gitlab']),
-  host: z.string(),
-  path: z.string(),
-});
 const taskRefSchema = z.object({ repo: repoRefSchema, number: z.number() });
 const violationSchema = z.object({ code: z.string(), message: z.string() });
 
@@ -179,8 +176,9 @@ const progressSchema = z.array(
 );
 
 /**
- * What the form reads of a check of the entries: the task and why it is refused. A `ClosingCheck`
- * of the validation is one; a refused closing gives only this much, parsed from its details.
+ * What the form reads of a check of the entries (story points or hours): the task and why it is
+ * refused. A `ClosingCheck` of the validation is one; a refused closing gives only this much,
+ * parsed from its details.
  */
 export interface TaskCheck {
   readonly ref: ClosingCheck['ref'];
@@ -193,12 +191,6 @@ export interface CheckViolation {
   readonly message: string;
 }
 
-/** What the form reads of the check of one hours entry, like `TaskCheck`. */
-export interface TaskHoursCheck {
-  readonly ref: HoursCheck['ref'];
-  readonly violations: readonly CheckViolation[];
-}
-
 const checksSchema = z.object({
   checks: z.array(z.object({ ref: taskRefSchema, violations: z.array(violationSchema) })),
 });
@@ -209,14 +201,8 @@ export function closeProgressOf(details: unknown): RepoCloseProgress[] | null {
   return parsed.success ? parsed.data.progress : null;
 }
 
-/** `details.checks` of a 422 `invalid-entries`; null when it cannot be read. */
+/** `details.checks` of a 422 `invalid-entries` or `invalid-hours`; null when it cannot be read. */
 export function invalidChecksOf(details: unknown): TaskCheck[] | null {
-  const parsed = checksSchema.safeParse(details);
-  return parsed.success ? parsed.data.checks : null;
-}
-
-/** `details.checks` of a 422 `invalid-hours`; null when it cannot be read. */
-export function invalidHoursChecksOf(details: unknown): TaskHoursCheck[] | null {
   const parsed = checksSchema.safeParse(details);
   return parsed.success ? parsed.data.checks : null;
 }

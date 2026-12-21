@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { test as base, expect, type Page } from '@playwright/test';
 import type { FakeForgeSeed, ForgeKind } from '@kanbai/core';
@@ -7,11 +9,15 @@ import { BACKLOG_SEED, HOST, REPO } from './seeds.js';
 
 /** The CLI built by `pnpm build`, with the web app in `dist/web`. */
 const BIN = fileURLToPath(new URL('../../packages/cli/dist/bin.js', import.meta.url));
+const POKER_MAIN = fileURLToPath(
+  new URL('../../packages/poker-server/dist/main.js', import.meta.url),
+);
 const START_TIMEOUT_MS = 20_000;
 
 /** A running `kanbai serve` on the fake forge of one test. */
 export interface Kanbai {
   readonly url: string;
+  readonly pokerUrl: string | null;
   /** Changes the labels of an issue of `REPO` as `user`, through the test-only fake route. */
   editLabels(
     issue: number,
@@ -39,6 +45,7 @@ interface Options {
   readonly followedElsewhere: readonly FollowedRepo[];
   /** Forge kind of the followed repositories, on the seed's host. Default `github`. */
   readonly forge: ForgeKind;
+  readonly poker: boolean;
 }
 
 export const test = base.extend<Options & { kanbai: Kanbai }>({
@@ -46,8 +53,9 @@ export const test = base.extend<Options & { kanbai: Kanbai }>({
   followed: [[REPO], { option: true }],
   followedElsewhere: [[], { option: true }],
   forge: ['github', { option: true }],
+  poker: [false, { option: true }],
 
-  kanbai: async ({ seed, followed, followedElsewhere, forge }, use, testInfo) => {
+  kanbai: async ({ seed, followed, followedElsewhere, forge, poker }, use, testInfo) => {
     const host = seed.host ?? HOST;
     const seedFile = testInfo.outputPath('seed.json');
     const configFile = testInfo.outputPath('config.json');
@@ -59,24 +67,35 @@ export const test = base.extend<Options & { kanbai: Kanbai }>({
         repos: [...followed.map((path) => ({ forge, host, path })), ...followedElsewhere],
       }),
     );
+    const hostKey = randomBytes(32).toString('hex');
+    const pokerUrl = poker ? `http://127.0.0.1:${String(await freePort())}` : null;
 
-    const child = spawn(process.execPath, [BIN, 'serve', '--no-open', '--port', '0'], {
-      env: {
-        ...process.env,
+    const started: Started[] = [];
+    try {
+      const serve = launch('kanbai serve', [BIN, 'serve', '--no-open', '--port', '0'], {
         TZ: 'UTC',
         KANBAI_FORGE: 'fake',
         KANBAI_FAKE_SEED: seedFile,
         KANBAI_CONFIG: configFile,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    const output: string[] = [];
-    child.stderr?.on('data', (chunk: Buffer) => output.push(chunk.toString()));
-    try {
-      const url = await serverUrl(child, output);
+        KANBAI_POKER_URL: pokerUrl ?? '',
+        POKER_HOST_KEY: pokerUrl === null ? '' : hostKey,
+      });
+      started.push(serve);
+      const url = await printed(serve, /http:\/\/127\.0\.0\.1:\d+/);
+      if (pokerUrl !== null) {
+        const room = launch('poker room', [POKER_MAIN], {
+          KANBAI_URL: url,
+          POKER_PORT: new URL(pokerUrl).port,
+          POKER_BIND: '127.0.0.1',
+          POKER_HOST_KEY: hostKey,
+          POKER_PUBLIC_URL: pokerUrl,
+        });
+        started.push(room);
+        await printed(room, /Scrum poker on port \d+/);
+      }
       await use({
         url,
+        pokerUrl,
         async editLabels(issue, user, labels) {
           const response = await fetch(
             `${url}/api/fake/tasks/${host}/${REPO}/${String(issue)}/labels`,
@@ -90,9 +109,11 @@ export const test = base.extend<Options & { kanbai: Kanbai }>({
         },
       });
     } finally {
-      child.kill();
+      for (const { child } of started) child.kill();
       if (testInfo.status !== testInfo.expectedStatus) {
-        await testInfo.attach('kanbai serve output', { body: output.join('') });
+        for (const { name, output } of started) {
+          await testInfo.attach(`${name} output`, { body: output.join('') });
+        }
       }
     }
   },
@@ -105,24 +126,56 @@ export const test = base.extend<Options & { kanbai: Kanbai }>({
 
 export { expect };
 
-/** Resolves with the URL `kanbai serve` prints once it listens. */
-function serverUrl(child: ChildProcess, output: string[]): Promise<string> {
+interface Started {
+  readonly name: string;
+  readonly child: ChildProcess;
+  readonly output: string[];
+}
+
+function launch(name: string, args: readonly string[], env: Record<string, string>): Started {
+  const child = spawn(process.execPath, args, {
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  const output: string[] = [];
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on('data', (chunk: Buffer) => output.push(chunk.toString()));
+  }
+  return { name, child, output };
+}
+
+function printed({ name, child, output }: Started, pattern: RegExp): Promise<string> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(`kanbai serve did not start:\n${output.join('')}`));
+      reject(new Error(`${name} did not start:\n${output.join('')}`));
     }, START_TIMEOUT_MS);
-    child.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      output.push(text);
-      const match = /http:\/\/127\.0\.0\.1:\d+/.exec(output.join(''));
-      if (match !== null) {
-        clearTimeout(timer);
-        resolve(match[0]);
-      }
-    });
+    const check = () => {
+      const match = pattern.exec(output.join(''));
+      if (match === null) return;
+      clearTimeout(timer);
+      child.stdout?.off('data', check);
+      resolve(match[0]);
+    };
+    child.stdout?.on('data', check);
     child.once('exit', (code) => {
       clearTimeout(timer);
-      reject(new Error(`kanbai serve exited with ${String(code)}:\n${output.join('')}`));
+      reject(new Error(`${name} exited with ${String(code)}:\n${output.join('')}`));
+    });
+  });
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (typeof address !== 'object' || address === null) {
+        server.close(() => reject(new Error('The port finder listened without a TCP address.')));
+        return;
+      }
+      server.close(() => resolve(address.port));
     });
   });
 }

@@ -5,7 +5,7 @@ import { ApiError } from '../api.js';
 export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 
 /** How long the check or the cross stays after a write, in milliseconds. */
-export const SAVE_FEEDBACK_MS = 2000;
+const SAVE_FEEDBACK_MS = 2000;
 
 /** Runs writes one after the other, each once the previous one is over (failed or not). */
 export type WriteQueue = <R>(write: () => Promise<R>) => Promise<R>;

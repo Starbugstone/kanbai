@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useApi } from '../../composables/useApi.js';
-import { dodForEdit, isChecklist, parseDod, type DodCriterion } from '../../markdown/dod.js';
+import {
+  dodForEdit,
+  isChecklist,
+  parseDod,
+  sameCriteria,
+  type DodCriterion,
+} from '../../markdown/dod.js';
 import DodEditor from '../markdown/DodEditor.vue';
 import MarkdownEditor from '../markdown/MarkdownEditor.vue';
 import MarkdownView from '../markdown/MarkdownView.vue';
@@ -32,10 +38,6 @@ let base: { description: string; definitionOfDone: string | null } = {
 };
 /** The section holds more than a checkbox list: saving it rewrites it as one. */
 const rewritesDod = ref(false);
-
-const sameCriteria = (a: readonly DodCriterion[], b: readonly DodCriterion[]) =>
-  a.length === b.length &&
-  a.every((item, index) => item.text === b[index]?.text && item.checked === b[index]?.checked);
 
 function edit(): void {
   description.value = props.task.description;

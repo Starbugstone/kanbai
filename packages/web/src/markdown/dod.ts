@@ -4,6 +4,14 @@ export interface DodCriterion {
   readonly checked: boolean;
 }
 
+/** Whether two criteria lists have the exact same text and checked state in order. */
+export function sameCriteria(a: readonly DodCriterion[], b: readonly DodCriterion[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((item, index) => item.text === b[index]?.text && item.checked === b[index]?.checked)
+  );
+}
+
 /** Whitespace and zero-width characters, the same rule as the core's `isBlank`. */
 const BLANK = /^[\p{Z}\s\u200B-\u200D\u2060\uFEFF]*$/u;
 

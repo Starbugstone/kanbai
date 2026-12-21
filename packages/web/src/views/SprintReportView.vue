@@ -3,10 +3,11 @@ import { computed, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import ConfluenceCopyButton from '../components/sprints/ConfluenceCopyButton.vue';
 import SprintTimeSection from '../components/sprints/SprintTimeSection.vue';
-import WarningList from '../components/sprints/WarningList.vue';
 import {
   COMMENT_KINDS,
   SPRINT_STATES,
+  assigneeLabel,
+  assigneeSortKey,
   repoNamer,
   rowKey,
   sprintDates,
@@ -20,19 +21,21 @@ import {
 import { useSprintReport } from '../components/sprints/useSprintReport.js';
 import { useRepoNames } from '../composables/useRepoNames.js';
 import { taskPath } from '../components/task/task.js';
-import { sprintTitle } from '../components/sprint/sprint.js';
+import { sprintTitle } from '@kanbai/sprint-planning';
 import AppIcon from '../components/ui/AppIcon.vue';
 import AppPill from '../components/ui/AppPill.vue';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 
 /**
  * `/reports/:number/report`: the meeting report of a sprint (v1 `SprintMeetingView`), one table
  * row per task of the whole sprint (no filters: the sprint screen has them), sorted by the column
  * whose header was clicked (again for the reverse order). Projects, types and statuses are
- * colored pills. No story points, assignee or status at start: the sprint screen has them. For
- * an active sprint the end values read `-`; a Not planned task expects nothing (`-`). Read only,
- * and never the Definition of Done. The time section follows the tasks.
+ * colored pills; the assignee reads `Unassigned` when there is none, `-` when the issue could not
+ * be read. No story points or status at start: the sprint screen has them. For an active sprint
+ * the end values read `-`; a Not planned task expects nothing (`-`). Read only, and never the
+ * Definition of Done. The time section follows the tasks.
  */
 const { number, report, loadError, loading } = useSprintReport({ filtered: false });
 
@@ -68,6 +71,7 @@ const COLUMNS: readonly {
   { label: 'Issue', sortValue: (row) => row.ref.number, exportColumn: 'issue' },
   { label: 'Title', sortValue: (row) => row.title, exportColumn: 'title' },
   { label: 'Type', sortValue: (row) => row.type ?? '', exportColumn: 'type' },
+  { label: 'Assignee', sortValue: assigneeSortKey, exportColumn: 'assignee' },
   {
     label: 'Status at end',
     sortValue: (row) => statusLabel(row.statusAtEnd),
@@ -136,7 +140,7 @@ const sortedRows = computed(() => {
         v-if="number !== null && report !== null"
         :number="number"
         :sort="exportSort"
-        :disabled="rows.length === 0"
+        :disabled-reason="rows.length === 0 ? 'The report has no task to copy.' : undefined"
       />
       <RouterLink
         :to="sprintLink"
@@ -233,6 +237,11 @@ const sortedRows = computed(() => {
             <td class="px-2 py-2 whitespace-nowrap" data-testid="report-type">
               <AppPill v-if="row.type !== null" :tone="typeTone(row.type)">{{ row.type }}</AppPill>
               <template v-else>-</template>
+            </td>
+            <td class="px-2 py-2 whitespace-nowrap" data-testid="report-assignee">
+              <span :class="row.assignee === null ? 'text-text-muted' : ''">{{
+                assigneeLabel(row)
+              }}</span>
             </td>
             <td class="px-2 py-2 whitespace-nowrap" data-testid="report-end">
               <AppPill v-if="row.statusAtEnd !== null" :tone="statusTone(row.statusAtEnd)">{{

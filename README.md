@@ -61,14 +61,28 @@ offer. On GitLab Premium and Ultimate, it also uses the issue status field for I
 
 You need:
 
-- Node.js 24 or later, with Corepack (`corepack enable`; on Node 25 and later, run
-  `npm install --global corepack` first).
+- Node.js 24 or later.
 - The forge CLI of your repositories, logged in once per host:
   [`gh`](https://cli.github.com/) for GitHub (`gh auth login --hostname <host>`),
   [`glab`](https://gitlab.com/gitlab-org/cli) for GitLab (`glab auth login --hostname <host>`).
   KanbAI asks them for a token each time it needs one and never stores it.
 
-KanbAI is not on npm yet. Build it from this repository and install the package:
+KanbAI is not on npm. Install the tarball of the
+[latest release](https://github.com/Rezouce/kanbai/releases/latest):
+
+```bash
+npm install --global https://github.com/Rezouce/kanbai/releases/latest/download/kanbai.tgz
+kanbai --version
+```
+
+If the download fails (no release published yet), build it from the sources as shown below.
+
+On GitHub and GitLab (not with `KANBAI_FORGE=fake`, nor with `--json`), `kanbai serve` tells you
+when a newer release is out, with the command that installs its package, or the release page and
+how to build that version when the package is not attached.
+
+To run the code of the default branch instead, build it from this repository. This also needs
+Corepack (`corepack enable`; on Node 25 and later, run `npm install --global corepack` first):
 
 ```bash
 git clone https://github.com/Rezouce/kanbai.git && cd kanbai
@@ -104,9 +118,12 @@ kanbai --version
    kanbai repo add https://gitlab.example.com/group/web --forge gitlab   # self-hosted host
    ```
 
-   In a shared repository, pick your team (also on the Repositories screen of the web UI). The
-   backlog, the Kanban and the sprints then show the tasks of your team; a task without team stays
-   visible to everyone, flagged as needing attention.
+   If your team names its sprints (`Sprint 4 · api`), pick your team (also on the Repositories
+   screen of the web UI), even when no repository is shared. Everyone who works on these sprints
+   needs the same team: without one, KanbAI shows only sprints without a team, and warns when it
+   finds only team sprints. In a shared repository, the backlog and the Kanban then also show only
+   the tasks of your team; a task without team stays visible to everyone, flagged as needing
+   attention.
 
    ```bash
    kanbai team api
@@ -134,6 +151,17 @@ branch, open a pull or merge request that closes the issue. The
 `npx skills add Rezouce/kanbai --skill kanbai`, or copy `skills/kanbai/` into your agent's skills
 folder (`~/.claude/skills/` for Claude Code, `~/.agents/skills/` or a repository's
 `.agents/skills/` for agents that read that folder).
+
+An agent can also take part in a refinement: the [`kanbai-poker` skill](skills/kanbai-poker/SKILL.md)
+(`npx skills add Rezouce/kanbai --skill kanbai-poker`) seats it at the team's scrum poker room as an
+AI player, with `kanbai poker join --ai`. It reads each task the facilitator puts on the table and
+votes with `kanbai poker vote <card> --reason "…"`: which story points and why, in at most 2
+sentences, hidden until the cards are revealed.
+
+On the facilitator's own machine, the [`kanbai-poker-local` skill](skills/kanbai-poker-local/SKILL.md)
+(`npx skills add Rezouce/kanbai --skill kanbai-poker-local`) needs no team link: the agent invites
+itself with `kanbai poker join --local`, through the running `kanbai serve`. Both skills use only
+the CLI, so any agent that runs shell commands can use them (Claude Code, Codex, Gemini, …).
 
 ## Documentation
 

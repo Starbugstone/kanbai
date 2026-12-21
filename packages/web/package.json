@@ -11,10 +11,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@mdit/plugin-tasklist": "1.3.1",
-    "dompurify": "3.5.0",
+    "@kanbai/markdown": "workspace:*",
+    "@kanbai/sprint-planning": "workspace:*",
     "hono": "4.13.23",
-    "markdown-it": "15.0.3",
     "vue": "3.5.46",
     "vue-router": "5.5.3",
     "zod": "4.6.7"

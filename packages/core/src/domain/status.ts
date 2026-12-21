@@ -1,4 +1,4 @@
-import type { Status } from './types.js';
+import { STATUSES, type Status } from './types.js';
 
 /** Status of a task in a sprint: a task status, or `not-planned` for a task added during the sprint. */
 export type SprintTaskStatus = Status | 'not-planned';
@@ -18,10 +18,7 @@ export function statusDisplayName(status: SprintTaskStatus): string {
 }
 
 const STATUS_BY_DISPLAY_NAME = new Map(
-  (Object.keys(STATUS_DISPLAY_NAMES) as SprintTaskStatus[]).map((status) => [
-    STATUS_DISPLAY_NAMES[status],
-    status,
-  ]),
+  [...STATUSES, 'not-planned' as const].map((status) => [STATUS_DISPLAY_NAMES[status], status]),
 );
 
 /** Status of a display name, exact match. Null for any other text. */

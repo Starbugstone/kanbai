@@ -15,7 +15,8 @@ import {
   gitlabClientWith,
   gitlabWorldBody,
 } from '../../test/gitlab-world.js';
-import { createGitLabClient, projectId } from './client.js';
+import { createGitLabClient } from './client.js';
+import { projectId } from './convert.js';
 
 const NESTED = 'group/sub/web';
 const N = '/projects/group%2Fsub%2Fweb';
@@ -255,14 +256,6 @@ describe('issues', () => {
 });
 
 describe('comments and milestones', () => {
-  it('refuses a comment id it did not hand out, without a request', async () => {
-    const { client, requests } = setup([]);
-    await expect(client.updateComment(NESTED, '42', 'x')).rejects.toBeInstanceOf(
-      ForgeNotFoundError,
-    );
-    expect(requests).toEqual([]);
-  });
-
   it('removes a due date and reopens a milestone, looked up by title', async () => {
     const sprint = {
       id: 12,
@@ -563,7 +556,7 @@ describe('errors', () => {
 
     const offline = createGitLabClient({
       host: 'gitlab.example.com',
-      getToken: () => Promise.resolve('test-token'),
+      token: () => Promise.resolve('test-token'),
       fetch: () => Promise.reject(new TypeError('fetch failed')),
     });
     const network = await offline.getCurrentUser().catch((caught: unknown) => caught);
@@ -571,7 +564,12 @@ describe('errors', () => {
     expect((network as ForgeError).status).toBeNull();
 
     const odd = setup([{ method: 'GET', path: '/user', response: { id: 'one' } }]).client;
-    await expect(odd.getCurrentUser()).rejects.toBeInstanceOf(ForgeError);
+    const unexpected = await odd.getCurrentUser().catch((caught: unknown) => caught);
+    expect(unexpected).toBeInstanceOf(ForgeError);
+    // The message names the field that does not match, as for GraphQL answers.
+    expect((unexpected as ForgeError).message).toMatch(
+      /^GitLab at gitlab\.example\.com returned an unexpected response for \/user: .+ at id\.$/,
+    );
   });
 });
 
@@ -775,7 +773,7 @@ describe('open merge requests', () => {
     let most = 0;
     const client = createGitLabClient({
       host: 'gitlab.example.com',
-      getToken: () => Promise.resolve(GITLAB_TEST_TOKEN),
+      token: () => Promise.resolve(GITLAB_TEST_TOKEN),
       fetch: async (input, init) => {
         const approvals = input.includes('/approvals');
         if (approvals) most = Math.max(most, ++running);
@@ -940,7 +938,7 @@ describe('linked merge requests of other projects', () => {
     let most = 0;
     const client = createGitLabClient({
       host: 'gitlab.example.com',
-      getToken: () => Promise.resolve(GITLAB_TEST_TOKEN),
+      token: () => Promise.resolve(GITLAB_TEST_TOKEN),
       fetch: async (input, init) => {
         const closes = input.includes('/closes_issues');
         if (closes) most = Math.max(most, ++running);
@@ -969,7 +967,7 @@ describe('uploads', () => {
     const sent: { url: string; init: RequestInit }[] = [];
     const client = createGitLabClient({
       host: 'gitlab.example.com',
-      getToken: () => Promise.resolve(GITLAB_TEST_TOKEN),
+      token: () => Promise.resolve(GITLAB_TEST_TOKEN),
       fetch: (url, init) => {
         sent.push({ url, init });
         return Promise.resolve(response);

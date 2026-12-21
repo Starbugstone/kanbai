@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { errorBody } from './errors.js';
 
 /** The only origins the server answers to: `http://127.0.0.1:<port>` and `http://localhost:<port>`. */
-export function allowedOrigins(port: number): string[] {
+function allowedOrigins(port: number): string[] {
   return [`http://127.0.0.1:${String(port)}`, `http://localhost:${String(port)}`];
 }
 

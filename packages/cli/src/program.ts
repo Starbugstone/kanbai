@@ -3,15 +3,18 @@ import { readAgentGuide } from './agent-guide.js';
 import { createCommandContext, type CliRuntime, type JsonOption } from './command-context.js';
 import { EXIT_CODES, UsageError, describeFailure, type ExitCode } from './errors.js';
 import type { CliErrorOutput, HelpOutput, ServeOutput } from './output.js';
+import { registerPokerCommands } from './poker-commands.js';
 import { registerRepoCommands, registerTeamCommand } from './repo-commands.js';
-import { DEFAULT_PORT, parsePort, serve } from './serve.js';
+import { DEFAULT_PORT, parsePort, pokerFromEnv, serve } from './serve.js';
 import { createServicesFromEnv } from './services.js';
 import { registerSprintCommands } from './sprint-commands.js';
 import { registerTaskCommands } from './task-commands.js';
 import { registerTaskReadCommands } from './task-read-commands.js';
 import { finishHint } from './text.js';
+import { updateNotice } from './update-check.js';
+import { readVersion } from './version.js';
 
-export type { CliRuntime, CommandContext, JsonOption } from './command-context.js';
+export type { CliRuntime } from './command-context.js';
 
 const HELP_FOOTER = `
 Tasks are referenced as <repo-path>#<number> (acme/api#12, group/sub/web#7), prefixed with
@@ -31,7 +34,9 @@ unexpected error.
 AI agents: kanbai help agents prints the workflow to follow (the agent guide).
 
 Environment: KANBAI_CONFIG (configuration file), KANBAI_TOKEN_<HOST> (token override),
-KANBAI_FORGE=fake with KANBAI_FAKE_SEED=<file> (in-memory fake forge, for tests and demos).
+KANBAI_FORGE=fake with KANBAI_FAKE_SEED=<file> (in-memory fake forge, for tests and demos),
+KANBAI_POKER_URL (team link for poker commands, room address for serve),
+POKER_HOST_KEY (serve and the poker server: signs facilitator launches).
 `;
 
 /**
@@ -74,7 +79,7 @@ export async function runCli(
 }
 
 /** Whether errors are printed as JSON. Read when commander writes an error, so it can change. */
-export interface JsonMode {
+interface JsonMode {
   json: boolean;
 }
 
@@ -122,12 +127,21 @@ function scanCommandLine(program: Command, argv: readonly string[]): CommandLine
   return { json, help, path };
 }
 
+/** The version of the package, or `unknown` when its package.json cannot be read (a copied bundle). */
+function packageVersion(): string {
+  try {
+    return readVersion();
+  } catch {
+    return 'unknown';
+  }
+}
+
 /**
  * Builds the `kanbai` program. Errors are thrown out of `parseAsync` (commander's included,
  * through `exitOverride`); `runCli` maps them to exit codes.
  */ export function createProgram(
   runtime: CliRuntime,
-  version = '0.0.0',
+  version = packageVersion(),
   mode: JsonMode = { json: false },
 ): Command {
   const context = createCommandContext(runtime);
@@ -157,18 +171,38 @@ function scanCommandLine(program: Command, argv: readonly string[]): CommandLine
   registerTaskReadCommands(program, context);
   registerTaskCommands(program, context);
   registerSprintCommands(program, context);
+  registerPokerCommands(program, context);
 
   // --- Web UI ---------------------------------------------------------------------------------
 
   command(program, 'serve', 'start the web UI on 127.0.0.1 and open it in the browser')
     .option('--port <port>', 'port, 0 for any free one', parsePort, DEFAULT_PORT)
     .option('--no-open', 'do not open the browser')
+    .addHelpText(
+      'after',
+      `
+Reads the same variables as the other commands to reach the forges. With both KANBAI_POKER_URL
+(the address of the Scrum poker room) and POKER_HOST_KEY (the key the room was started with), the
+sidebar links Scrum poker and opens it as facilitator. With only one of them, it shows no link and
+reports a warning on stderr or in the warnings array with --json.`,
+    )
     .action(async (options: JsonOption & { port: number; open: boolean }) => {
       const services = await (
         runtime.serverServices ?? (() => createServicesFromEnv(runtime.env))
       )();
-      const server = await serve(services, options, runtime.serve ?? {});
-      const output: ServeOutput = { url: server.url, port: server.port, forge: services.mode };
+      const { poker, warning } = await pokerFromEnv(runtime.env);
+      const server = await serve(
+        services,
+        { ...options, ...(poker === undefined ? {} : { poker }) },
+        runtime.serve ?? {},
+      );
+      if (warning !== undefined && !options.json) runtime.stderr(`warning: ${warning}\n`);
+      const output: ServeOutput = {
+        url: server.url,
+        port: server.port,
+        forge: services.mode,
+        ...(warning === undefined ? {} : { warnings: [warning] }),
+      };
       const fake = services.mode === 'fake' ? ' (fake forge)' : '';
       emit(
         options,
@@ -177,6 +211,15 @@ function scanCommandLine(program: Command, argv: readonly string[]): CommandLine
 Press Ctrl+C to stop.
 `,
       );
+      // Not on the fake forge (tests, demos: no network), nor with --json, whose stderr carries
+      // only an error document. The notice is a hint: any failure drops it.
+      if (services.mode === 'real' && options.json !== true) {
+        void updateNotice(version, runtime.serve?.fetch, server.closing)
+          .then((notice) =>
+            notice !== null && !server.closing.aborted ? runtime.stderr(notice) : undefined,
+          )
+          .catch(() => undefined);
+      }
     });
 
   // --- Help ---------------------------------------------------------------------------------

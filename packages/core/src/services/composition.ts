@@ -32,8 +32,6 @@ export interface KanbaiServices {
 export interface KanbaiServicesOptions {
   readonly config: UserConfigStore;
   readonly forgeProvider: ForgeProvider;
-  /** Default: `createRepositoryService({ config, forgeProvider })`. */
-  readonly repositories?: RepositoryService;
 }
 
 /**
@@ -42,7 +40,7 @@ export interface KanbaiServicesOptions {
  */
 export function createKanbaiServices(options: KanbaiServicesOptions): KanbaiServices {
   const { config, forgeProvider } = options;
-  const repositories = options.repositories ?? createRepositoryService({ config, forgeProvider });
+  const repositories = createRepositoryService({ config, forgeProvider });
   const taskReads = createTaskReadService({ config, forgeProvider, repositories });
   const access = { config, forgeProvider, repositories, taskReads };
   const taskWrites = createTaskWriteService(access);

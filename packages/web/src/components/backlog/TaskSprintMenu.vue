@@ -72,7 +72,8 @@ function closeAndReturn(): void {
 }
 
 function onPointerDown(event: Event): void {
-  if (menu.value !== null && !menu.value.contains(event.target as Node)) close();
+  if (menu.value === null) return;
+  if (!(event.target instanceof Node && menu.value.contains(event.target))) close();
 }
 
 function listen(on: boolean): void {
@@ -86,7 +87,9 @@ watch(
   () => [props.item, props.position] as const,
   () => {
     listen(open.value);
-    if (open.value) returnFocus = document.activeElement as HTMLElement | null;
+    if (open.value) {
+      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     void place();
   },
 );
@@ -104,7 +107,7 @@ function onKeydown(event: KeyboardEvent): void {
   const entries = [
     ...(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []),
   ];
-  const index = entries.indexOf(document.activeElement as HTMLElement);
+  const index = entries.findIndex((entry) => entry === document.activeElement);
   const next = event.key === 'ArrowDown' ? index + 1 : index - 1;
   entries[(next + entries.length) % entries.length]?.focus();
 }

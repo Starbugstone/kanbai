@@ -1,5 +1,6 @@
 import { LineCounter, parseDocument, type YAMLError } from 'yaml';
 import { z } from 'zod';
+import { isPlainObject } from '../domain/plain-object.js';
 
 /** Pattern of a task type key: lowercase kebab-case. */
 export const TYPE_KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -14,10 +15,6 @@ function requiredOr(message: string) {
 
 const TYPE_KEY_ERROR = 'expected a lowercase kebab-case type key (a-z, 0-9 and single hyphens)';
 const TEAM_KEY_ERROR = 'expected a lowercase kebab-case team key (a-z, 0-9 and single hyphens)';
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const typeRuleSchema = z
   .strictObject(
@@ -72,9 +69,6 @@ const repoRulesSchema = z.strictObject(
 
 /** Rules of one task type, from `.kanbai.yaml`. */
 export type TypeRule = z.output<typeof typeRuleSchema>;
-
-/** Whether a task type needs an estimate (`sp:*` label) to enter a sprint. */
-export type StoryPointsPolicy = TypeRule['storyPoints'];
 
 /** Validated content of a repository's `.kanbai.yaml`. */
 export type RepoRules = z.infer<typeof repoRulesSchema>;

@@ -7,6 +7,7 @@ import KanbanView from './KanbanView.vue';
 
 const API = { forge: 'github', host: 'github.com', path: 'acme/api' } as const;
 const WEB = { forge: 'gitlab', host: 'gitlab.example.com', path: 'group/sub/web' } as const;
+const BARE = { forge: 'github', host: 'github.com', path: 'acme/bare' } as const;
 
 const REPOS = {
   repos: [
@@ -22,6 +23,15 @@ const REPOS = {
       rules: {
         status: 'ok',
         rules: { version: 1, types: { migration: { storyPoints: 'optional' } } },
+      },
+    },
+    {
+      repo: BARE,
+      rules: {
+        status: 'missing-rules',
+        file: '.kanbai.yaml',
+        defaultBranch: 'main',
+        defaultRules: 'version: 1\n',
       },
     },
   ],
@@ -495,6 +505,8 @@ describe('KanbanView', () => {
     expect(
       wrapper.findAll('[data-testid^="filter-toggle-"]').map((t) => t.attributes('data-testid')),
     ).toEqual(['filter-toggle-repo', 'filter-toggle-type', 'filter-toggle-assignee']);
+    // The Kanban has no Ready and Blocked filters: no Needs attention button either.
+    expect(wrapper.find('[data-testid="filter-needs-attention"]').exists()).toBe(false);
 
     await wrapper.get('[data-testid="filter-toggle-repo"]').trigger('click');
     await wrapper
@@ -550,6 +562,10 @@ describe('KanbanView', () => {
     expect(inDialog('new-task-sprint-note')?.textContent).toContain(
       'The task enters Sprint 12 as Not planned',
     );
+    // Repositories without valid rules cannot receive tasks.
+    expect(
+      [...(inDialog<HTMLSelectElement>('new-task-repo')?.options ?? [])].map((o) => o.value),
+    ).toEqual(['', 'github.com/acme/api', 'gitlab.example.com/group/sub/web']);
     setValue(inDialog('new-task-repo'), 'github.com/acme/api');
     await flushPromises();
     setValue(inDialog('new-task-title'), 'Add a rate limit');
@@ -749,6 +765,7 @@ describe('KanbanView', () => {
       },
     });
 
+    expect(wrapper.get('[data-testid="sprint-warnings"]').attributes('role')).toBe('status');
     const warnings = wrapper.findAll('[data-testid="sprint-warning"]');
     expect(warnings.map((w) => w.attributes('data-code'))).toEqual([
       'multiple-open',

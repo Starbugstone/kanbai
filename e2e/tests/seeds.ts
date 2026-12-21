@@ -341,3 +341,15 @@ export const GITLAB_STATUSES_SPRINT_SEED: FakeForgeSeed = {
     repo.path === REPO ? { ...repo, statuses: FAKE_GITLAB_DEFAULT_STATUSES } : repo,
   ),
 };
+
+export const POKER_SEED: FakeForgeSeed = {
+  ...BACKLOG_SEED,
+  repos: (BACKLOG_SEED.repos ?? []).map((repo) => ({
+    ...repo,
+    issues: (repo.issues ?? []).map((issue) =>
+      issue.number === TIMEOUT_TASK
+        ? { ...issue, labels: (issue.labels ?? []).filter((label) => !label.startsWith('sp:')) }
+        : issue,
+    ),
+  })),
+};

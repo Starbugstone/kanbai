@@ -23,6 +23,7 @@ const CLOSING_TASK = {
   ref: { repo: API, number: 13 },
   title: 'Rate limit',
   webUrl: 'https://github.com/acme/api/issues/13',
+  type: 'bugfix',
   assignee: 'alice',
   status: 'in-progress',
   estimate: 5,

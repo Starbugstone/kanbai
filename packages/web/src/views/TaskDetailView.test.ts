@@ -1706,8 +1706,8 @@ describe('TaskDetailView', () => {
 
     await click(wrapper, '[data-testid="action-start"]');
 
-    expect(wrapper.get('[data-testid="task-warnings"]').text()).toBe(
-      'The ready label could not be updated.',
-    );
+    const banner = wrapper.get('[data-testid="task-warnings"]');
+    expect(banner.attributes('role')).toBe('status');
+    expect(banner.text()).toBe('The ready label could not be updated.');
   });
 });

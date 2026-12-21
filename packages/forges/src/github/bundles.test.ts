@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { instantSleep } from '../../test/fixture-fetch.js';
 import { aliasesOf, page, routeFetch, type RoutedRequest } from '../../test/route-fetch.js';
 import { GITHUB_NODE_LIMIT, githubNodeCount } from '../graphql-cost.js';
-import { createGitHubForge } from './github-forge.js';
+import { createGitHubClient } from './client.js';
 
 const RULES = 'version: 1\ntypes:\n  bugfix: { storyPoints: optional }\n';
 const AT = '2026-11-02T09:00:00Z';
@@ -78,9 +78,9 @@ function forge(route: (request: RoutedRequest) => object | Response | undefined)
     }
     return route(request);
   });
-  const client = createGitHubForge({
+  const client = createGitHubClient({
     host: 'github.com',
-    token: 'ghp_test',
+    token: () => Promise.resolve('ghp_test'),
     fetch: mock.fetch,
     retry: { sleep: instantSleep([]) },
   });
@@ -558,6 +558,31 @@ describe('GitHub batched reads', () => {
         return {
           data: backlogAnswer(request, () => ({
             openIssues: page([issue(1), issue(2, { labels: page([{ name: 'a' }], true) })]),
+          })),
+        };
+      }
+      if (request.url.pathname === '/repos/acme/api/issues') return issues;
+      return undefined;
+    });
+
+    const batch = await client.readMultiRepoBacklog!(['acme/api'], BACKLOG_OPTIONS);
+
+    const api = batch.get('acme/api');
+    expect(api?.ok === true && api.value.openIssues).toHaveLength(3);
+  });
+
+  it('reads the open issues over REST when one has more assignees than the bundle reads', async () => {
+    const issues = Array.from({ length: 3 }, (_, i) => restIssue(i + 1));
+    const { client } = forge((request) => {
+      if (request.operation === 'KanbaiBacklog') {
+        return {
+          data: backlogAnswer(request, () => ({
+            openIssues: page([
+              issue(1),
+              issue(2, {
+                assignees: page([{ login: 'alice', name: 'Alice', avatarUrl: 'https://a' }], true),
+              }),
+            ]),
           })),
         };
       }

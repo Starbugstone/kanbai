@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs these checks on its tag, and attaches the package `pnpm smoke` tested.
+  workflow_call:
 
 permissions:
   contents: read
@@ -16,28 +18,53 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+
+      - name: Check the release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/release-check.js check "$GITHUB_REF_NAME"
 
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Test the verify-kanbai skill scripts
+        run: node --test '.agents/skills/verify-kanbai/scripts/*.test.js'
       - run: pnpm build
+
+      # The copy for the release, and its check, run on every push: a broken copy fails before a tag.
       - run: pnpm smoke
+        env:
+          KANBAI_RELEASE_DIR: ${{ runner.temp }}/release
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/kanbai.tgz
+          if-no-files-found: error
+          # GitHub lets a failed job be re-run for 30 days.
+          retention-days: 30
 
   e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+
+      - name: Check the release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/release-check.js check "$GITHUB_REF_NAME"
 
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
@@ -45,7 +72,7 @@ jobs:
       - run: pnpm --filter @kanbai/e2e exec playwright install --with-deps chromium
       - run: pnpm e2e
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: playwright-report

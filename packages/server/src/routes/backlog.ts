@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Services } from '@kanbai/forges';
 import { validate } from '../validation.js';
-import { filterRepos } from './shared.js';
+import { booleanFlag, filterRepos, orNone, positiveNumberParam } from './shared.js';
 
 /** A repeatable query parameter (`?status=todo&status=in-progress`), as a list of `item`. */
 function many<Item extends z.ZodType<unknown, string>>(item: Item) {
@@ -20,14 +20,6 @@ function many<Item extends z.ZodType<unknown, string>>(item: Item) {
     .pipe(z.array(item));
 }
 
-/** An empty value stands for "none": `?assignee=` matches the unassigned tasks. */
-const orNone = z.string().transform((value) => (value === '' ? null : value));
-const flag = z.enum(['true', 'false']).transform((value) => value === 'true');
-const sprintNumber = z
-  .string()
-  .regex(/^[1-9]\d*$/, 'Expected a sprint number (1, 2, …).')
-  .transform(Number);
-
 /** Filters of the backlog and of the Kanban, as query parameters. */
 export const taskFilterShape = {
   repo: many(z.string().min(1)),
@@ -35,9 +27,9 @@ export const taskFilterShape = {
   priority: many(z.enum(PRIORITIES)),
   status: many(z.enum(STATUSES)),
   assignee: many(orNone),
-  ready: many(flag),
-  blocked: many(flag),
-  anomalies: many(flag),
+  ready: many(booleanFlag),
+  blocked: many(booleanFlag),
+  anomalies: many(booleanFlag),
 };
 
 type TaskFilterQuery = z.output<z.ZodObject<typeof taskFilterShape>>;
@@ -67,7 +59,7 @@ export async function taskFilters(
 const backlogQuery = z.strictObject({
   ...taskFilterShape,
   status: many(z.enum(BACKLOG_STATUSES)),
-  sprint: many(sprintNumber),
+  sprint: many(positiveNumberParam('sprint')),
   sort: z.enum(BACKLOG_SORTS).default('priority'),
 });
 

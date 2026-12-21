@@ -17,7 +17,8 @@ import { createFakeForge, type FakeForge } from '../forge/fake-forge.js';
 import type { FakeForgeSeed } from '../forge/fake-forge-seed.js';
 import type { ForgeClient } from '../forge/forge-client.js';
 import type { ProvisionLabelsResult } from './labels.js';
-import { createRepositoryService, type LabelProvisioner } from './repositories.js';
+import type { LabelProvisioner } from './label-provisioning.js';
+import { createRepositoryService } from './repositories.js';
 
 const RULES_YAML = `version: 1
 types:

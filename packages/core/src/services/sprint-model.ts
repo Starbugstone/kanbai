@@ -1,10 +1,17 @@
-import { parseSprintName, sprintName } from '../domain/sprint-records.js';
+import {
+  inSprint,
+  parseMilestoneDescription,
+  parseSprintName,
+  sprintName,
+  type MilestoneSummaryRow,
+} from '../domain/sprint-records.js';
 import type { RepoRef } from '../domain/types.js';
-import type { ForgeMilestone } from '../forge/forge-client.js';
-import type { RepoWarning } from './common.js';
+import type { ForgeClient, ForgeMilestone } from '../forge/forge-client.js';
+import { describeRepo, refusal, type Limiter, type Refusal, type RepoWarning } from './common.js';
 
 // The sprint model shared by the sprint services and the task reads: sprint types, milestone
-// titles and the active sprint rule. This module imports no service but `common`.
+// titles, the active sprint rule and the wiring of the sprint service parts. This module imports
+// no service but `common`.
 
 /** State of a sprint across repositories: every milestone open, every one closed, or both. */
 export type SprintState = 'active' | 'closed' | 'mixed';
@@ -64,6 +71,16 @@ export type SprintWarning =
       readonly label: string;
       readonly existing: string;
       readonly message: string;
+    }
+  | {
+      /**
+       * The user has no team, and the followed repositories only have sprints of teams
+       * (`Sprint 4 · api`): those are not the user's sprints, so none is shown.
+       */
+      readonly code: 'team-not-set';
+      /** The teams of those sprints, sorted. */
+      readonly teams: readonly string[];
+      readonly message: string;
     };
 
 /** What the sprint service reads about the sprints, as the closing and the reports need it. */
@@ -79,9 +96,92 @@ export interface ClosingSprintsRead {
   readonly milestones: ReadonlyMap<string, readonly ForgeMilestone[]>;
 }
 
+/** The wiring the sprint service gives its parts (closing, reports, time, start). */
+export interface SprintContext {
+  /** Reads the sprints, reporting unreadable repositories as warnings. */
+  readonly readSprints: () => Promise<ClosingSprintsRead>;
+  /** Reads the sprints; throws when a repository cannot be read. */
+  readonly readAllSprints: () => Promise<ClosingSprintsRead>;
+  /** The client of a followed repository. */
+  readonly clientOf: (repo: RepoRef) => ForgeClient;
+  readonly limit: Limiter;
+  /** Current time, ISO 8601: the end of the time tracked in the sprint. */
+  readonly now: () => string;
+  /** Today, in the time zone of the dates KanbAI writes. */
+  readonly today: () => string;
+  /** IANA time zone of the working hours, the system one when left out. */
+  readonly timeZone?: string | undefined;
+}
+
+export type SprintNotFoundRefusal = Refusal<'sprint-not-found', { readonly sprint: number }>;
+
+/** Sprint `number` of a sprint read, else the `sprint-not-found` refusal. */
+export function findSprint(
+  read: Pick<ClosingSprintsRead, 'sprints' | 'team'>,
+  number: number,
+): { readonly ok: true; readonly sprint: Sprint } | SprintNotFoundRefusal {
+  const sprint = read.sprints.find((candidate) => candidate.number === number);
+  if (sprint !== undefined) return { ok: true, sprint };
+  return refusal(
+    'sprint-not-found',
+    `No followed repository has a ${sprintMilestoneTitle(number, read.team)} milestone.`,
+    { sprint: number },
+  );
+}
+
 /** Title of the milestone of sprint `n` of `team`: its sprint name (`Sprint 12 · api`). */
 export function sprintMilestoneTitle(sprint: number, team: string | null): string {
   return sprintName(sprint, team);
+}
+
+/** Result of reading the KanbAI summary embedded in a sprint milestone's description. */
+export type MilestoneSummaryState =
+  | { readonly kind: 'not-expected' }
+  | { readonly kind: 'summary'; readonly rows: readonly MilestoneSummaryRow[] }
+  | {
+      readonly kind: 'corrupted';
+      readonly warning: { readonly code: 'corrupted-summary'; readonly message: string };
+    }
+  | {
+      readonly kind: 'missing';
+      readonly warning: { readonly code: 'missing-summary'; readonly message: string };
+    };
+
+/**
+ * Parses the milestone summary for sprint `sprint` of `team` in `repo`, matching the sprint
+ * identity and formatting the standard `missing-summary` / `corrupted-summary` messages.
+ * Returns `not-expected` when no milestone exists or it is still open with no summary for this
+ * sprint.
+ */
+export function readMilestoneSummary(
+  milestone: ForgeMilestone | undefined,
+  repo: RepoRef,
+  sprint: number,
+  team: string | null,
+): MilestoneSummaryState {
+  if (milestone === undefined) return { kind: 'not-expected' };
+  const title = sprintMilestoneTitle(sprint, team);
+  const summary = parseMilestoneDescription(milestone.description).summary;
+  if (summary?.kind === 'summary' && inSprint(summary, sprint, team)) {
+    return { kind: 'summary', rows: summary.rows };
+  }
+  if (summary?.kind === 'corrupted' && inSprint(summary, sprint, team)) {
+    return {
+      kind: 'corrupted',
+      warning: {
+        code: 'corrupted-summary',
+        message: `The summary in the ${title} milestone of ${describeRepo(repo)} was edited and cannot be read.`,
+      },
+    };
+  }
+  if (milestone.state !== 'closed') return { kind: 'not-expected' };
+  return {
+    kind: 'missing',
+    warning: {
+      code: 'missing-summary',
+      message: `The ${title} milestone of ${describeRepo(repo)} is closed but has no KanbAI summary.`,
+    },
+  };
 }
 
 /**

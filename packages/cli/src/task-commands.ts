@@ -3,6 +3,8 @@ import {
   PRIORITIES,
   sprintName,
   statusDisplayName,
+  successBody,
+  unwrap,
   type Priority,
   type Refusal,
   type TaskDetail,
@@ -11,7 +13,7 @@ import {
   type TaskWritten,
 } from '@kanbai/core';
 import type { CommandContext, JsonOption } from './command-context.js';
-import { UsageError, refuse } from './errors.js';
+import { UsageError } from './errors.js';
 import { parseDodFile, readTextFile, readUploadFile } from './inputs.js';
 import { exclusiveNegation } from './negation.js';
 import type { AttachOutput, SprintAddOutput, StartOutput } from './output.js';
@@ -118,26 +120,16 @@ export function registerTaskCommands(program: Command, context: CommandContext):
         ...(assignee === undefined ? {} : { assignee }),
       };
       if (options.activeSprint === true) {
-        const added = await svc.sprints.createInActiveSprint(request);
-        if (!added.ok) refuse(added);
-        const output: SprintAddOutput = {
-          sprint: added.sprint,
-          team: added.team,
-          milestoneCreated: added.milestoneCreated,
-          restored: added.restored,
-          task: added.task,
-          warnings: added.warnings,
-        };
+        const added: SprintAddOutput = successBody(await svc.sprints.createInActiveSprint(request));
         emit(
           options,
-          output,
+          added,
           `Created ${added.task.ref} · ${added.task.title} in ${sprintName(added.sprint, added.team)} (Not planned)\n${added.task.url}\n`,
           added.warnings,
         );
         return;
       }
-      const result = await svc.taskWrites.createTask(request);
-      if (!result.ok) refuse(result);
+      const result = unwrap(await svc.taskWrites.createTask(request));
       emitTask(
         options,
         result,

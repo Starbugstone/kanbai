@@ -1,5 +1,5 @@
 import type { IssueSnapshot, RepoRef } from '../domain/types.js';
-import { ForgeNotFoundError } from '../forge/errors.js';
+import { ForgeError, ForgeNotFoundError, type ForgeErrorContext } from '../forge/errors.js';
 import type { ForgeClient, ForgeStatusEvent, RepoBatchItem } from '../forge/forge-client.js';
 
 // Helpers shared by the services. This module imports no service: every service may import it.
@@ -22,16 +22,76 @@ export function refusal<const Code extends string, const Details>(
 }
 
 /**
+ * A business refusal of a service (`{ ok: false, code, message, details }`), thrown so that a
+ * single handler reports it: the server answers 404, 409 or 422, the CLI exits 1.
+ */
+export class RefusalError extends Error {
+  override readonly name = 'RefusalError';
+  readonly refusal: Refusal<string, unknown>;
+
+  constructor(refusal: Refusal<string, unknown>) {
+    super(refusal.message);
+    this.refusal = refusal;
+  }
+}
+
+/** Throws the refusal as a `RefusalError`. */
+export function refuse(refusal: Refusal<string, unknown>): never {
+  throw new RefusalError(refusal);
+}
+
+/** The success of a service result. A refusal is thrown, for the error handler to report it. */
+export function unwrap<Success extends { readonly ok: true }>(
+  result: Success | Refusal<string, unknown>,
+): Success {
+  if (!result.ok) refuse(result);
+  return result;
+}
+
+/** The success of a service result without its `ok` field: a response body, a JSON output. */
+export function successBody<Success extends { readonly ok: true }>(
+  result: Success | Refusal<string, unknown>,
+): Omit<Success, 'ok'> {
+  const { ok, ...body } = unwrap(result);
+  void ok;
+  return body;
+}
+
+/** The tasks of `checks` that have violations, with their codes: `acme/api#12 (a, b); acme/web#3 (c)`. */
+export function violationList(
+  checks: readonly {
+    readonly ref: { readonly repo: RepoRef; readonly number: number };
+    readonly violations: readonly { readonly code: string }[];
+  }[],
+): string {
+  return checks
+    .map(
+      (check) =>
+        `${check.ref.repo.path}#${String(check.ref.number)} (${check.violations.map((violation) => violation.code).join(', ')})`,
+    )
+    .join('; ');
+}
+
+/** Trims surrounding whitespace and slashes from a repository path. */
+export function normalizeRepoPath(path: string): string {
+  return path.trim().replace(/^\/+|\/+$/g, '');
+}
+
+/**
  * Key of a repository, the same for every spelling of it: forges compare hosts and repository
  * paths case-insensitively.
  */
 export function repoKey(repo: RepoRef): string {
   const host = repo.host.trim().toLowerCase();
-  const path = repo.path
-    .trim()
-    .replace(/^\/+|\/+$/g, '')
-    .toLowerCase();
+  const path = normalizeRepoPath(repo.path).toLowerCase();
   return `${repo.forge}:${host}/${path}`;
+}
+
+/** Context for a `ForgeError` wrapping `cause` during an operation on `repo`. */
+export function forgeErrorContext(cause: unknown, repo: RepoRef): ForgeErrorContext {
+  return cause instanceof ForgeError
+    ? { forge: cause.forge, host: cause.host, status: cause.status, cause }
+    : { forge: repo.forge, host: repo.host, status: null, cause };
 }
 
 /** The repositories by forge host, so that a batched read reads each host once. */
@@ -110,8 +170,11 @@ export function ignoreRejection(promise: Promise<unknown>): void {
   promise.catch(() => undefined);
 }
 
+/** Runs `task` within a limit of tasks running at the same time (`createLimiter`). */
+export type Limiter = <T>(task: () => Promise<T>) => Promise<T>;
+
 /** Runs at most `concurrency` tasks at the same time, in call order. */
-export function createLimiter(concurrency: number): <T>(task: () => Promise<T>) => Promise<T> {
+export function createLimiter(concurrency: number): Limiter {
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new RangeError(`Invalid concurrency: ${String(concurrency)}.`);
   }
@@ -130,6 +193,12 @@ export function createLimiter(concurrency: number): <T>(task: () => Promise<T>) 
       if (running < concurrency) run();
       else queue.push(run);
     });
+}
+
+/** A value read, with the warnings to show about its repositories. */
+export interface Read<T> {
+  readonly value: T;
+  readonly warnings: readonly RepoWarning[];
 }
 
 /** A repository the backlog could not read, or read with a problem to show. */
@@ -189,7 +258,7 @@ export async function withLateIssues(
   repoPath: string,
   listed: readonly IssueSnapshot[],
   hinted: Iterable<number>,
-  limit: <T>(task: () => Promise<T>) => Promise<T>,
+  limit: Limiter,
   belongs: (issue: IssueSnapshot) => boolean,
 ): Promise<IssueSnapshot[]> {
   const known = new Set(listed.map((issue) => issue.number));

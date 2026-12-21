@@ -2,142 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { emptyUserConfig, type UserConfig, type UserConfigStore } from '../config/user-config.js';
 import { formatIssueBody } from '../domain/issue-body.js';
 import { formatAddedComment, formatStartComment } from '../domain/sprint-records.js';
-import type { RepoRef, Status, TaskRef } from '../domain/types.js';
+import type { RepoRef, TaskRef } from '../domain/types.js';
 import { ForgeError } from '../forge/errors.js';
 import { createFakeForge, type FakeForge } from '../forge/fake-forge.js';
 import type { FakeIssueSeed, FakeMilestoneSeed, FakeRepoSeed } from '../forge/fake-forge-seed.js';
 import { createRepositoryService } from './repositories.js';
-import {
-  SprintCloseIncompleteError,
-  validateClosingEntry,
-  type ClosingEntryInput,
-  type SprintClosingEntry,
-} from './sprint-closing.js';
+import type { SprintClosingEntry } from './sprint-closing-checks.js';
+import { SprintCloseIncompleteError } from './sprint-closing.js';
 import { createSprintService } from './sprints.js';
 import { createTaskReadService } from './tasks-read.js';
-
-// ---------------------------------------------------------------------------------------------
-// validateClosingEntry
-
-const codes = (entry: Partial<ClosingEntryInput> & { status: Status }) =>
-  validateClosingEntry({
-    estimateAtStart: 5,
-    doneSp: null,
-    remainingSp: null,
-    ...entry,
-  }).map((violation) => violation.code);
-
-describe('validateClosingEntry', () => {
-  it('accepts a Done task whose revised total matches the estimate', () => {
-    expect(codes({ status: 'done', doneSp: 5, remainingSp: 0 })).toEqual([]);
-  });
-
-  it('requires Done SP, and refuses a negative or unwritable one', () => {
-    expect(codes({ status: 'done', remainingSp: 0 })).toEqual(['done-required']);
-    expect(codes({ status: 'done', doneSp: -1, remainingSp: 0 })).toEqual(['done-negative']);
-    expect(codes({ status: 'done', doneSp: Number.NaN, remainingSp: 0 })).toEqual(['done-invalid']);
-    expect(codes({ status: 'done', doneSp: 1e30, remainingSp: 0 })).toEqual(['done-invalid']);
-  });
-
-  it('lets Done SP exceed the estimate, with a comment', () => {
-    expect(codes({ status: 'done', doneSp: 8, remainingSp: 0, comment: 'Harder.' })).toEqual([]);
-  });
-
-  it('requires a positive Remaining SP when the task is not Done', () => {
-    expect(codes({ status: 'in-progress', doneSp: 2 })).toEqual(['remaining-required']);
-    expect(codes({ status: 'todo', doneSp: 5, remainingSp: 0, comment: 'x' })).toEqual([
-      'remaining-must-be-positive',
-    ]);
-    expect(codes({ status: 'todo', doneSp: 5, remainingSp: -1, comment: 'x' })).toEqual([
-      'remaining-must-be-positive',
-    ]);
-    expect(codes({ status: 'in-progress', doneSp: 2, remainingSp: 3 })).toEqual([]);
-  });
-
-  it('counts an Abandoned task for nothing: Done SP and Remaining SP must be 0', () => {
-    expect(codes({ status: 'abandoned', doneSp: 0, remainingSp: 0 })).toEqual([]);
-    // Written 0, like the 0 a Done task needs.
-    expect(codes({ status: 'abandoned', doneSp: 4e-7, remainingSp: 0 })).toEqual([]);
-    expect(codes({ status: 'abandoned', doneSp: 1, remainingSp: 4 })).toEqual([
-      'done-must-be-zero',
-      'remaining-must-be-zero',
-    ]);
-    expect(codes({ status: 'abandoned' })).toEqual(['done-must-be-zero', 'remaining-must-be-zero']);
-    expect(codes({ status: 'abandoned', doneSp: -1, remainingSp: Number.NaN })).toEqual([
-      'done-must-be-zero',
-      'remaining-invalid',
-    ]);
-  });
-
-  it('asks no comment for an Abandoned task, though its revised total 0 differs from the estimate', () => {
-    expect(codes({ status: 'abandoned', estimateAtStart: 5, doneSp: 0, remainingSp: 0 })).toEqual(
-      [],
-    );
-  });
-
-  it('requires Remaining SP to be 0 when the task is Done', () => {
-    expect(codes({ status: 'done', doneSp: 3, remainingSp: 2 })).toEqual([
-      'remaining-must-be-zero',
-    ]);
-    expect(codes({ status: 'done', doneSp: 5 })).toEqual(['remaining-must-be-zero']);
-  });
-
-  it('requires a comment when the revised total differs from the estimate at start', () => {
-    expect(codes({ status: 'in-progress', doneSp: 2, remainingSp: 5 })).toEqual([
-      'comment-required',
-    ]);
-    expect(codes({ status: 'in-progress', doneSp: 2, remainingSp: 5, comment: '  ' })).toEqual([
-      'comment-required',
-    ]);
-    expect(codes({ status: 'in-progress', doneSp: 2, remainingSp: 5, comment: 'Grew.' })).toEqual(
-      [],
-    );
-  });
-
-  it('compares with a tolerance: 0.1 + 0.2 equals 0.3', () => {
-    expect(
-      codes({ status: 'in-progress', estimateAtStart: 0.3, doneSp: 0.1, remainingSp: 0.2 }),
-    ).toEqual([]);
-    expect(
-      codes({ status: 'done', estimateAtStart: 0.3, doneSp: 0.1 + 0.2, remainingSp: 0 }),
-    ).toEqual([]);
-    expect(
-      codes({ status: 'in-progress', estimateAtStart: 0.3, doneSp: 0.1, remainingSp: 0.21 }),
-    ).toEqual(['comment-required']);
-  });
-
-  it('validates the values as the closing writes them, rounded to 6 decimals', () => {
-    // 2e-7 is written 0: Remaining would be 0 for a task that is not Done.
-    expect(
-      codes({
-        status: 'in-progress',
-        estimateAtStart: 3,
-        doneSp: 3,
-        remainingSp: 2e-7,
-        comment: 'x',
-      }),
-    ).toEqual(['remaining-must-be-positive']);
-    // Done 3 and Remaining 2.0000004 are written 3 and 2: the revised total is the estimate.
-    expect(
-      codes({ status: 'in-progress', estimateAtStart: 5, doneSp: 3, remainingSp: 2.0000004 }),
-    ).toEqual([]);
-    // Done 3.0000004 is written 3: the revised total differs from the estimate 3.000001.
-    expect(
-      codes({ status: 'done', estimateAtStart: 3.000001, doneSp: 3.0000004, remainingSp: 0 }),
-    ).toEqual(['comment-required']);
-    // A Remaining written 0 is the 0 a Done task needs.
-    expect(codes({ status: 'done', doneSp: 5, remainingSp: 4e-7 })).toEqual([]);
-  });
-
-  it('asks no comment for a task without estimate at start', () => {
-    expect(codes({ status: 'done', estimateAtStart: null, doneSp: 2, remainingSp: 0 })).toEqual([]);
-    expect(codes({ status: 'todo', estimateAtStart: null, doneSp: 0, remainingSp: 1 })).toEqual([]);
-  });
-
-  it('does not ask for a comment while the numbers are invalid', () => {
-    expect(codes({ status: 'in-progress', doneSp: -1, remainingSp: 9 })).toEqual(['done-negative']);
-  });
-});
 
 // ---------------------------------------------------------------------------------------------
 // Service
@@ -366,6 +239,27 @@ describe('prepareClosing', () => {
     ]);
     expect(result.tasks[0]?.title).toBe('Add login rate limit');
     expect(result.tasks.every((item) => item.closing === null)).toBe(true);
+  });
+
+  it('gives the type of each task, null without a single type label', async () => {
+    const { service } = setup({
+      api: [
+        issue(12, 'Typed', []),
+        issue(13, 'Two types', ['type:feature']),
+        issue(14, 'Untyped', [], { labels: ['sp:1'] }),
+      ],
+    });
+    const result = await service.prepareClosing();
+    if (!result.ok) throw new Error(result.message);
+    expect(
+      result.tasks
+        .filter((item) => item.ref.repo.path === 'acme/api')
+        .map((item) => [item.ref.number, item.type]),
+    ).toEqual([
+      [12, 'bugfix'],
+      [13, null],
+      [14, null],
+    ]);
   });
 
   it('keeps the "no estimate" of an added comment, even when the task was estimated since', async () => {
@@ -856,7 +750,11 @@ describe('close', () => {
     await service.close({ entries: VALID_ENTRIES }).catch(() => undefined);
     const closing = (await github.listComments('acme/api', 12))[1];
     if (closing === undefined) throw new Error('No closing comment');
-    await github.updateComment('acme/api', closing.id, closing.body.replace('| 5 | 0 | 5 |', '|'));
+    await github.editCommentAsUser(
+      'acme/api',
+      closing.id,
+      closing.body.replace('| 5 | 0 | 5 |', '|'),
+    );
 
     const prepared = await service.prepareClosing();
     if (!prepared.ok) throw new Error(prepared.message);
@@ -875,7 +773,11 @@ describe('close', () => {
     const { service, github } = setup();
     const [start] = await github.listComments('acme/api', 13);
     if (start === undefined) throw new Error('No start comment');
-    await github.updateComment('acme/api', start.id, start.body.replace('| 3 | 3 |', '| three |'));
+    await github.editCommentAsUser(
+      'acme/api',
+      start.id,
+      start.body.replace('| 3 | 3 |', '| three |'),
+    );
 
     const prepared = await service.prepareClosing();
     if (!prepared.ok) throw new Error(prepared.message);
@@ -912,7 +814,7 @@ describe('close', () => {
       13,
       formatAddedComment({ sprint: 4, statusAtEntry: 'todo', estimatedSp: 3 }),
     );
-    await github.updateComment('acme/api', added.id, added.body.replace('| 3 |', '| three |'));
+    await github.editCommentAsUser('acme/api', added.id, added.body.replace('| 3 |', '| three |'));
 
     const prepared = await service.prepareClosing();
     if (!prepared.ok) throw new Error(prepared.message);
@@ -954,7 +856,7 @@ describe('checkConsistency', () => {
   it('detects a closing comment whose values were edited', async () => {
     const { service, github, closingComment } = await closedSprint();
     const comment = await closingComment(github, 'acme/api', 13);
-    await github.updateComment(
+    await github.editCommentAsUser(
       'acme/api',
       comment.id,
       comment.body.replace('| 1 | 2 | 3 |', '| 2 | 2 | 4 |'),
@@ -977,7 +879,7 @@ describe('checkConsistency', () => {
   it('detects a closing comment edited until it cannot be read, and a deleted one', async () => {
     const { service, github, gitlab, closingComment } = await closedSprint();
     const edited = await closingComment(github, 'acme/api', 12);
-    await github.updateComment(
+    await github.editCommentAsUser(
       'acme/api',
       edited.id,
       edited.body.replace('| 5 | 0 | 5 |', '| five |'),
@@ -1016,6 +918,24 @@ describe('checkConsistency', () => {
       'missing-row',
       'missing-summary',
     ]);
+  });
+
+  it('detects a summary that was edited to be unreadable', async () => {
+    const { service, github } = await closedSprint();
+    await github.updateMilestone('acme/api', 'Sprint 4', {
+      description:
+        'Started on 2026-11-02. Closed on 2026-11-16.\n\n**KanbAI · Sprint 4 · summary** (generated by KanbAI, do not edit)\n\nedited by hand',
+    });
+
+    const result = await service.checkConsistency(4);
+
+    if (!result.ok) throw new Error(result.message);
+    expect(result.mismatches).toContainEqual({
+      code: 'corrupted-summary',
+      repo: API,
+      message:
+        'The summary in the Sprint 4 milestone of github.com/acme/api was edited and cannot be read.',
+    });
   });
 
   it('reports a repository whose comments cannot be read and still checks the others', async () => {
@@ -1352,6 +1272,26 @@ describe('time tracking', () => {
     expect(report.tasks.filter((item) => item.ref.repo.path === API.path)).toMatchObject([
       { ref: task(API, 1), trackedHours: 6.5 },
     ]);
+  });
+
+  it('writes the type read on the forge when a partial closing is retried', async () => {
+    const { service, github, gitlab } = example();
+    vi.spyOn(gitlab, 'updateMilestone').mockRejectedValueOnce(new Error('GitLab is down'));
+    await expect(service.close({ entries: ENTRIES })).rejects.toBeInstanceOf(
+      SprintCloseIncompleteError,
+    );
+
+    await github.removeLabels('acme/api', 1, ['type:feature']);
+    await github.addLabels('acme/api', 1, ['type:bugfix']);
+    expect(await service.close({ entries: [] })).toMatchObject({ ok: true });
+
+    const [api] = await github.listMilestones('acme/api');
+    expect(api?.description).toContain('| #1 | bugfix | robert |');
+    const report = await service.timeReport(4);
+    if (!report.ok) throw new Error(report.message);
+    expect(
+      report.tasks.find((item) => item.ref.number === 1 && item.ref.repo.path === API.path),
+    ).toMatchObject({ type: 'bugfix' });
   });
 
   it('keeps an explicit zero when the closing comment saves before its milestone', async () => {

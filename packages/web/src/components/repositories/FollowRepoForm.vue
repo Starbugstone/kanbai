@@ -10,6 +10,7 @@ import {
   FORGE_NAMES,
   PUBLIC_HOSTS,
   hostOf,
+  repoRefSchema,
   type FollowedResult,
   type ForgeKind,
 } from './repositories.js';
@@ -35,16 +36,11 @@ const canSubmit = computed(
   () => url.value.trim() !== '' && (!needsForge.value || forge.value !== '') && !loading.value,
 );
 
-const repoSchema = z.object({
-  forge: z.enum(['github', 'gitlab']),
-  host: z.string(),
-  path: z.string(),
-});
 const missingRules = computed(() => {
   if (error.value?.code !== 'missing-rules') return null;
   const details = z
     .object({
-      repo: repoSchema,
+      repo: repoRefSchema,
       file: z.string(),
       defaultBranch: z.string(),
       defaultRules: z.string(),

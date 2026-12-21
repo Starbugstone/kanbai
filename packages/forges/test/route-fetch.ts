@@ -3,7 +3,7 @@
  * what was asked (the repositories of a batched GraphQL query). It never touches the network.
  */
 
-import { selectAnswer } from '../src/graphql-cost.js';
+import { selectAnswer } from './select-answer.js';
 
 export interface RoutedRequest {
   readonly method: string;

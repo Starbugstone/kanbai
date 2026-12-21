@@ -42,6 +42,11 @@ export function isIdempotentMethod(method: string): boolean {
   return IDEMPOTENT_METHODS.has(method.toUpperCase());
 }
 
+/** A GraphQL query reads only, so it is as safe to send again as a GET; a mutation is not. */
+export function isIdempotentGraphql(query: string): boolean {
+  return !/^\s*mutation\b/.test(query);
+}
+
 /** What the adapter says about one failed answer. */
 export interface TransientCheck {
   /** The answer is a rate limit: the forge did not act on the request. */

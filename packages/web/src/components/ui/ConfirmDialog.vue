@@ -11,7 +11,8 @@ import type { IconName } from './icons.js';
  * the consequences; the action runs once, on confirmation; cancelling runs nothing. A failure
  * stays in the prompt, and is emitted as `failed`. Without `triggerLabel`, there is no trigger:
  * the caller opens the prompt with `show()`. The slot holds extra fields (a reason, a comment); Enter in a one-line
- * field of the slot confirms.
+ * field of the slot confirms. The slot gets `pending`, true while the action runs, to lock its
+ * fields: what was confirmed is what the action sends.
  */
 const props = withDefaults(
   defineProps<{
@@ -91,7 +92,7 @@ defineExpose({ show });
     <ul v-if="consequences.length > 0" class="m-0 pl-5 text-[13px] text-text-secondary">
       <li v-for="(consequence, index) in consequences" :key="index">{{ consequence }}</li>
     </ul>
-    <div @keydown.enter="onEnter"><slot /></div>
+    <div @keydown.enter="onEnter"><slot :pending="pending" /></div>
     <ErrorBanner v-if="error" :error="error" />
     <template #actions>
       <AppButton data-testid="confirm-cancel" :disabled="pending" @click="cancel">Cancel</AppButton>

@@ -2,12 +2,14 @@ import { Option, type Command } from 'commander';
 import {
   STATUSES,
   formatReportForConfluence,
+  refuse,
   repoName,
   sprintName,
+  successBody,
   type MeetingReportFilters,
   type Status,
 } from '@kanbai/core';
-import { UsageError, refuse } from './errors.js';
+import { UsageError } from './errors.js';
 import { addKanbanFilterOptions, taskFilters, type TaskFilterOptions } from './filters.js';
 import type {
   SprintAddOutput,
@@ -20,7 +22,8 @@ import type {
   SprintTimeOutput,
 } from './output.js';
 import type { CommandContext, JsonOption } from './command-context.js';
-import { resolveRepo, resolveTaskRef } from './refs.js';
+import { resolveRepo } from './refs.js';
+import type { CliServices } from './services.js';
 import {
   formatCapacity,
   formatCheck,
@@ -35,7 +38,7 @@ import {
  * sprint are left to the web UI on purpose: they are team decisions, not something to script.
  */
 export function registerSprintCommands(program: Command, context: CommandContext): void {
-  const { command, emit, getServices, followed, runtime } = context;
+  const { command, emit, getServices, followed, onTask, runtime } = context;
 
   const sprint = program
     .command('sprint')
@@ -61,102 +64,65 @@ export function registerSprintCommands(program: Command, context: CommandContext
     const wanted = number === undefined ? undefined : parseSprintNumber(number);
     const svc = await getServices();
     // The filters of the Kanban of the web UI: repository, type, assignee.
-    const filters = await taskFilters(options, {
-      followed: await followed(svc),
-      forgeProvider: svc.forgeProvider,
-    });
+    const filters = await taskFilters(options, svc);
     const board = await svc.sprints.sprintBoard(wanted, filters);
     if (!board.ok) refuse(sprintNotFound(wanted ?? 0));
-    const { ok, ...output } = board;
-    void ok;
-    const shown: SprintShowOutput = output;
+    const shown: SprintShowOutput = successBody(board);
     emit(options, shown, formatSprintBoard(shown), shown.warnings);
     if (options.json !== true) runtime.stderr(sprintWarnings(shown.sprintWarnings));
   });
 
   command(sprint, 'add <ref>', 'add a task to the active sprint, as Not planned').action(
     async (input: string, options: JsonOption) => {
-      const svc = await getServices();
-      const result = await svc.sprints.addToActiveSprint(
-        resolveTaskRef(input, await followed(svc)),
+      const output: SprintAddOutput = successBody(
+        await onTask(input, (svc, ref) => svc.sprints.addToActiveSprint(ref)),
       );
-      if (!result.ok) refuse(result);
-      const output: SprintAddOutput = {
-        sprint: result.sprint,
-        team: result.team,
-        milestoneCreated: result.milestoneCreated,
-        restored: result.restored,
-        task: result.task,
-        warnings: result.warnings,
-      };
-      const name = sprintName(result.sprint, result.team);
+      const name = sprintName(output.sprint, output.team);
       emit(
         options,
         output,
-        result.restored
-          ? `Put ${result.task.ref} back in ${name}, with the state it had.\n`
-          : `Added ${result.task.ref} to ${name} (Not planned).\n`,
-        result.warnings,
+        output.restored
+          ? `Put ${output.task.ref} back in ${name}, with the state it had.\n`
+          : `Added ${output.task.ref} to ${name} (Not planned).\n`,
+        output.warnings,
       );
     },
   );
 
   command(sprint, 'remove <ref>', 'take a task out of the active sprint').action(
     async (input: string, options: JsonOption) => {
-      const svc = await getServices();
-      const result = await svc.sprints.removeFromActiveSprint(
-        resolveTaskRef(input, await followed(svc)),
+      const output: SprintRemoveOutput = successBody(
+        await onTask(input, (svc, ref) => svc.sprints.removeFromActiveSprint(ref)),
       );
-      if (!result.ok) refuse(result);
-      const output: SprintRemoveOutput = {
-        sprint: result.sprint,
-        team: result.team,
-        task: result.task,
-        warnings: result.warnings,
-      };
       emit(
         options,
         output,
-        `Removed ${result.task.ref} from ${sprintName(result.sprint, result.team)}.\n`,
-        result.warnings,
+        `Removed ${output.task.ref} from ${sprintName(output.sprint, output.team)}.\n`,
+        output.warnings,
       );
     },
   );
 
   command(sprint, 'queue <ref>', 'queue a task for the next sprint').action(
     async (input: string, options: JsonOption) => {
-      const svc = await getServices();
-      const result = await svc.sprints.addToNextSprint(resolveTaskRef(input, await followed(svc)));
-      if (!result.ok) refuse(result);
-      const output: SprintQueueOutput = {
-        team: result.team,
-        label: result.label,
-        task: result.task,
-        warnings: result.warnings,
-      };
+      const output: SprintQueueOutput = successBody(
+        await onTask(input, (svc, ref) => svc.sprints.addToNextSprint(ref)),
+      );
       emit(
         options,
         output,
-        `Queued ${result.task.ref} for the next sprint (label ${result.label}).\n`,
-        result.warnings,
+        `Queued ${output.task.ref} for the next sprint (label ${output.label}).\n`,
+        output.warnings,
       );
     },
   );
 
   command(sprint, 'unqueue <ref>', 'take a task out of the next sprint').action(
     async (input: string, options: JsonOption) => {
-      const svc = await getServices();
-      const result = await svc.sprints.removeFromNextSprint(
-        resolveTaskRef(input, await followed(svc)),
+      const output: SprintQueueOutput = successBody(
+        await onTask(input, (svc, ref) => svc.sprints.removeFromNextSprint(ref)),
       );
-      if (!result.ok) refuse(result);
-      const output: SprintQueueOutput = {
-        team: result.team,
-        label: result.label,
-        task: result.task,
-        warnings: result.warnings,
-      };
-      emit(options, output, `Took ${result.task.ref} out of the next sprint.\n`, result.warnings);
+      emit(options, output, `Took ${output.task.ref} out of the next sprint.\n`, output.warnings);
     },
   );
 
@@ -206,11 +172,9 @@ export function registerSprintCommands(program: Command, context: CommandContext
         ...(options.unassigned === true ? { assignee: null } : {}),
         ...(options.status === undefined ? {} : { statusAtEnd: options.status }),
       };
-      const result = await svc.sprints.meetingReport(sprintNumber, filters);
-      if (!result.ok) refuse(result);
-      const { ok, ...output } = result;
-      void ok;
-      const report: SprintReportOutput = output;
+      const report: SprintReportOutput = successBody(
+        await svc.sprints.meetingReport(sprintNumber, filters),
+      );
       const text =
         options.format === 'confluence' ? await confluenceTable(svc, report) : formatReport(report);
       emit(options, report, text, report.repoWarnings);
@@ -226,11 +190,9 @@ export function registerSprintCommands(program: Command, context: CommandContext
   ).action(async (number: string | undefined, options: JsonOption) => {
     const wanted = number === undefined ? undefined : parseSprintNumber(number);
     const svc = await getServices();
-    const result = await svc.sprints.timeReport(wanted ?? (await latestSprint(svc)));
-    if (!result.ok) refuse(result);
-    const { ok, ...output } = result;
-    void ok;
-    const report: SprintTimeOutput = output;
+    const report: SprintTimeOutput = successBody(
+      await svc.sprints.timeReport(wanted ?? (await latestSprint(svc))),
+    );
     emit(options, report, formatTime(report), report.repoWarnings);
     if (options.json !== true) runtime.stderr(sprintWarnings(report.warnings));
   });
@@ -253,14 +215,7 @@ export function registerSprintCommands(program: Command, context: CommandContext
   ).action(async (number: string, options: JsonOption) => {
     const wanted = parseSprintNumber(number);
     const svc = await getServices();
-    const result = await svc.sprints.checkConsistency(wanted);
-    if (!result.ok) refuse(result);
-    const output: SprintCheckOutput = {
-      sprint: result.sprint,
-      team: result.team,
-      mismatches: result.mismatches,
-      repoWarnings: result.repoWarnings,
-    };
+    const output: SprintCheckOutput = successBody(await svc.sprints.checkConsistency(wanted));
     emit(options, output, formatCheck(output), output.repoWarnings);
   });
 }
@@ -269,16 +224,13 @@ const REPORT_FORMATS = ['text', 'confluence'] as const;
 type ReportFormat = (typeof REPORT_FORMATS)[number];
 
 /** The report rows as a Confluence table, the repositories under their display names. */
-async function confluenceTable(
-  svc: Awaited<ReturnType<CommandContext['getServices']>>,
-  report: SprintReportOutput,
-): Promise<string> {
+async function confluenceTable(svc: CliServices, report: SprintReportOutput): Promise<string> {
   const config = await svc.config.read();
   return formatReportForConfluence(report.rows, { nameOf: (repo) => repoName(config, repo) });
 }
 
 /** The highest sprint, open or closed: what `sprint report` shows without a number. */
-async function latestSprint(svc: Awaited<ReturnType<CommandContext['getServices']>>) {
+async function latestSprint(svc: CliServices) {
   const { sprints } = await svc.sprints.listSprints();
   const [latest] = sprints;
   if (latest === undefined) {

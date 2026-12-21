@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import type { FollowedRepository } from '../components/repositories/repositories.js';
+import {
+  repoHostPath,
+  repoKey,
+  type FollowedRepository,
+} from '../components/repositories/repositories.js';
 import TaskActions from '../components/task/TaskActions.vue';
 import TaskChangeRequests from '../components/task/TaskChangeRequests.vue';
 import TaskCommentBox from '../components/task/TaskCommentBox.vue';
@@ -13,12 +17,16 @@ import TaskTimeCard from '../components/task/TaskTimeCard.vue';
 import {
   matchRepos,
   parseTaskRef,
+  taskEndpoint,
+  taskParam,
   type RepoWarning,
   type TaskBody,
   type TaskDetail,
+  type TaskParam,
 } from '../components/task/task.js';
 import EmptyState from '../components/ui/EmptyState.vue';
 import ErrorBanner from '../components/ui/ErrorBanner.vue';
+import WarningList from '../components/ui/WarningList.vue';
 import { useApi } from '../composables/useApi.js';
 
 /**
@@ -59,11 +67,7 @@ const refText = computed(() => {
 const rules = computed(() => {
   const current = task.value;
   if (current === null) return null;
-  const entry = followed.value.find(
-    (item) =>
-      item.repo.host.toLowerCase() === current.repo.host.toLowerCase() &&
-      item.repo.path.toLowerCase() === current.repo.path.toLowerCase(),
-  );
+  const entry = followed.value.find((item) => repoKey(item.repo) === repoKey(current.repo));
   return entry?.rules.status === 'ok' ? entry.rules.rules : null;
 });
 const types = computed(() => (rules.value === null ? [] : Object.keys(rules.value.types)));
@@ -94,16 +98,14 @@ async function load(): Promise<void> {
   if (others.length > 0) {
     problem.value = {
       title: 'Ambiguous reference',
-      message: `${parsed.repo} names several followed repositories: ${matches.map((r) => `${r.host}/${r.path}`).join(', ')}. Prefix the reference with its host.`,
+      message: `${parsed.repo} names several followed repositories: ${matches.map(repoHostPath).join(', ')}. Prefix the reference with its host.`,
     };
     return;
   }
 
-  const param = { host: repo.host, path: repo.path, number: String(parsed.number) };
+  const param = taskParam({ repo, number: parsed.number });
   const [body, repoBody, meBody] = await Promise.all([
-    reads.call((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].$get({ param }),
-    ),
+    reads.call((api) => taskEndpoint(api).$get({ param, query: {} })),
     repos.call((api) => api.api.repos.$get({ query: { cached: 'true' } })),
     me.call((api) => api.api.me.$get()),
     loadSprint(param),
@@ -115,10 +117,8 @@ async function load(): Promise<void> {
 }
 
 /** The active sprint and whether the task is in it. Left unknown when it cannot be read. */
-async function loadSprint(param: { host: string; path: string; number: string }): Promise<void> {
-  const body = await sprintsApi.call((api) =>
-    api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].sprint.$get({ param }),
-  );
+async function loadSprint(param: TaskParam): Promise<void> {
+  const body = await sprintsApi.call((api) => taskEndpoint(api).sprint.$get({ param }));
   activeSprint.value = body?.activeSprint ?? null;
   inActiveSprint.value = body?.inActiveSprint ?? false;
 }
@@ -129,11 +129,7 @@ function onUpdated(body: TaskBody): void {
   warnings.value = body.warnings;
   // Added to a sprint, or taken out of one: ask the server where the task stands now.
   if (before !== null && before.milestone !== body.task.milestone) {
-    void loadSprint({
-      host: body.task.repo.host,
-      path: body.task.repo.path,
-      number: String(body.task.number),
-    });
+    void loadSprint(taskParam(body.task));
   }
 }
 
@@ -148,14 +144,7 @@ onMounted(load);
       :error="reads.error.value"
       title="The task cannot be read."
     />
-    <ul
-      v-if="warnings.length > 0"
-      role="status"
-      class="m-0 flex list-none flex-col gap-1 rounded-control border border-border bg-warning-soft px-3 py-2 text-[13px] text-warning-text"
-      data-testid="task-warnings"
-    >
-      <li v-for="(warning, index) in warnings" :key="index">{{ warning.message }}</li>
-    </ul>
+    <WarningList :warnings="warnings" data-testid="task-warnings" />
 
     <EmptyState v-if="problem" :title="problem.title" icon="alert" data-testid="task-problem">
       <template #description>

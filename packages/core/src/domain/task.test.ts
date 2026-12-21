@@ -249,13 +249,31 @@ describe('deriveTask teams', () => {
   });
 
   it('flags a missing, a doubled or an unknown team', () => {
-    expect(teamCodes([], TEAMS)).toEqual(['missing-team']);
-    expect(teamCodes(['team:api', 'team:web'], TEAMS)).toEqual(['multiple-teams']);
-    expect(teamCodes(['team:mobile'], TEAMS)).toEqual(['unknown-team']);
-    const unknown = deriveTask(issue({ labels: ['team:mobile'] }), KNOWN_TYPES, TEAMS);
-    expect(unknown.team).toBe('mobile');
-    const doubled = deriveTask(issue({ labels: ['team:api', 'team:web'] }), KNOWN_TYPES, TEAMS);
+    const missing = deriveTask(issue({ labels: ['type:bugfix'] }), KNOWN_TYPES, TEAMS);
+    expect(missing.anomalies).toEqual([
+      { code: 'missing-team', message: 'The issue has no team:* label.' },
+    ]);
+    const doubled = deriveTask(
+      issue({ labels: ['type:bugfix', 'team:api', 'team:web'] }),
+      KNOWN_TYPES,
+      TEAMS,
+    );
     expect(doubled.team).toBeNull();
+    expect(doubled.anomalies).toEqual([
+      {
+        code: 'multiple-teams',
+        message: 'The issue has several team labels: "team:api", "team:web".',
+      },
+    ]);
+    const unknown = deriveTask(
+      issue({ labels: ['type:bugfix', 'team:mobile'] }),
+      KNOWN_TYPES,
+      TEAMS,
+    );
+    expect(unknown.team).toBe('mobile');
+    expect(unknown.anomalies).toEqual([
+      { code: 'unknown-team', message: 'The team "mobile" is not declared in .kanbai.yaml.' },
+    ]);
   });
 
   it('ignores team labels in a repository without teams', () => {

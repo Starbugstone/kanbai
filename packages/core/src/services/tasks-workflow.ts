@@ -115,8 +115,8 @@ export type TaskWorkflowServiceOptions = TaskAccessOptions;
  * Status, assignment, blocking, abandoning and commenting. The forge is the authority: there is
  * no transition restriction, any action works from any status. Business refusals are returned,
  * forge errors are thrown as `ForgeError`. After each action, the repository's cached reads are
- * invalidated and the task is read again with `TaskReadService.getTask`, which runs
- * `syncReadiness` on it.
+ * invalidated and the task is read again with `TaskReadService.getTask`, which synchronizes its
+ * readiness.
  *
  * Closing and reopening keep the status labels coherent with the derived status: an issue that
  * is reopened, started or marked Done loses `abandoned`, so that closing it again later does not

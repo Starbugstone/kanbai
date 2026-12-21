@@ -43,6 +43,7 @@ describe('formatReportForConfluence', () => {
         title: 'Login page',
         webUrl: 'https://github.com/acme/api/issues/12',
         type: 'feature',
+        assignee: 'alice',
         statusAtEnd: 'done',
         expectedStatus: 'done',
         comments: [{ kind: 'closing', text: 'Shipped', createdAt: null }],
@@ -50,6 +51,7 @@ describe('formatReportForConfluence', () => {
       row({
         ref: { repo: web, number: 3 },
         title: '',
+        webUrl: 'https://gitlab.com/acme/web/-/issues/3',
         planned: false,
         expectedStatus: 'not-planned',
       }),
@@ -57,17 +59,36 @@ describe('formatReportForConfluence', () => {
 
     expect(html).toMatch(/^<table><tbody>.*<\/tbody><\/table>\n$/);
     expect(cells(html)).toEqual([
-      ['Project', 'Issue', 'Title', 'Type', 'Status at end', 'Expected status', 'Comments'],
+      [
+        'Project',
+        'Issue',
+        'Title',
+        'Type',
+        'Assignee',
+        'Status at end',
+        'Expected status',
+        'Comments',
+      ],
       [
         'acme/api',
         '<a href="https://github.com/acme/api/issues/12">#12</a>',
         'Login page',
         'feature',
+        'alice',
         'Done',
         'Done',
         '<p><strong>Closing:</strong> Shipped</p>',
       ],
-      ['acme/web', '#3', '(untitled)', '-', '-', '-', '-'],
+      [
+        'acme/web',
+        '<a href="https://gitlab.com/acme/web/-/issues/3">#3</a>',
+        '(untitled)',
+        '-',
+        'Unassigned',
+        '-',
+        '-',
+        '-',
+      ],
     ]);
   });
 
@@ -87,7 +108,7 @@ describe('formatReportForConfluence', () => {
     const [, first] = cells(html);
     expect(first?.[1]).toBe('<a href="https://github.com/acme/api/issues/1?a=1&amp;b=2">#1</a>');
     expect(first?.[2]).toBe('Fix &lt;script&gt; &amp; &quot;quotes&quot;');
-    expect(first?.[6]).toBe(
+    expect(first?.[7]).toBe(
       '<p><strong>Blocked:</strong> Waiting for<br />the &lt;API&gt;</p>' +
         '<p><strong>Abandoned:</strong> Duplicate</p>',
     );
@@ -142,6 +163,30 @@ describe('formatReportForConfluence', () => {
         formatReportForConfluence(rows, { sort: { column: 'statusAtEnd', descending: false } }),
       ),
     ).toEqual(['#10', '#100', '#9']);
+  });
+
+  it('sorts on the assignee: an unreadable issue, then unassigned tasks, then logins', () => {
+    const rows = [
+      row({ ref: { repo: api, number: 1 }, webUrl: 'https://x/1', assignee: 'carol' }),
+      row({ ref: { repo: api, number: 2 }, webUrl: 'https://x/2' }),
+      row({ ref: { repo: api, number: 3 }, webUrl: 'https://x/3', assignee: 'alice' }),
+      row({ ref: { repo: api, number: 4 } }),
+      row({ ref: { repo: api, number: 5 }, webUrl: 'https://x/5', assignee: '42bot' }),
+    ];
+    const assignees = (descending: boolean) =>
+      cells(formatReportForConfluence(rows, { sort: { column: 'assignee', descending } }))
+        .slice(1)
+        .map((cols) => cols[4]);
+
+    expect(assignees(false)).toEqual(['-', 'Unassigned', '42bot', 'alice', 'carol']);
+    expect(assignees(true)).toEqual(['carol', 'alice', '42bot', 'Unassigned', '-']);
+  });
+
+  it('writes `-` as the assignee of an issue that could not be read', () => {
+    const [, gone] = cells(
+      formatReportForConfluence([row({ ref: { repo: api, number: 4 }, assignee: null })]),
+    );
+    expect(gone?.[4]).toBe('-');
   });
 
   it('writes the header row alone when no task matches', () => {

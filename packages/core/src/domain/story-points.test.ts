@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { parseStoryPointsLabel, storyPointsLabel } from './labels.js';
-import { formatStoryPoints, parseStoryPoints } from './story-points.js';
+import {
+  canFormatStoryPoints,
+  formatStoryPoints,
+  formatStoryPointsOrRaw,
+  parseStoryPoints,
+} from './story-points.js';
 
 describe('formatStoryPoints', () => {
   it.each([
@@ -30,6 +35,33 @@ describe('formatStoryPoints', () => {
       expect(() => formatStoryPoints(value)).toThrow(RangeError);
     },
   );
+});
+
+describe('canFormatStoryPoints', () => {
+  it.each([0, 3, 0.1 + 0.2, -1, -0.5])('accepts %s, whatever its sign', (value) => {
+    expect(canFormatStoryPoints(value)).toBe(true);
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1e21, -1e21, '3', null])(
+    'rejects %s',
+    (value) => {
+      expect(canFormatStoryPoints(value)).toBe(false);
+    },
+  );
+});
+
+describe('formatStoryPointsOrRaw', () => {
+  it('writes the canonical format when it can', () => {
+    expect(formatStoryPointsOrRaw(0.1 + 0.2)).toBe('0.3');
+  });
+
+  it.each([
+    [-1, '-1'],
+    [Number.NaN, 'NaN'],
+    [1e21, '1e+21'],
+  ])('falls back to the plain text of %s', (value, text) => {
+    expect(formatStoryPointsOrRaw(value)).toBe(text);
+  });
 });
 
 describe('parseStoryPointsLabel', () => {

@@ -1,4 +1,5 @@
 import type { InferResponseType } from 'hono/client';
+import { z } from 'zod';
 import type { ApiClient } from '../../api.js';
 
 /** A followed repository of `GET /api/repos`, with the state of its rules. */
@@ -8,7 +9,20 @@ export type FollowedRepository = InferResponseType<
 >['repos'][number];
 
 export type RepoRef = FollowedRepository['repo'];
+
+type SprintTeamsBody = InferResponseType<ApiClient['api']['team']['sprint-teams']['$get'], 200>;
+/** A team of `GET /api/team/sprint-teams`, found in the sprints of repositories without `teams`. */
+export type SprintTeam = SprintTeamsBody['teams'][number];
+/** A repository of `GET /api/team/sprint-teams` whose sprints could not be read. */
+export type SprintTeamsWarning = SprintTeamsBody['warnings'][number];
 export type ForgeKind = RepoRef['forge'];
+
+/** A `RepoRef` read from error details. */
+export const repoRefSchema = z.object({
+  forge: z.enum(['github', 'gitlab']),
+  host: z.string(),
+  path: z.string(),
+});
 
 /** What the follow form tells once a repository is followed. */
 export interface FollowedResult {
@@ -33,9 +47,14 @@ export const FORGE_NAMES: Readonly<Record<ForgeKind, string>> = {
   gitlab: 'GitLab',
 };
 
-/** `host/path`, the way the screen names a repository. */
-export function repoName(repo: RepoRef): string {
+/** `host/path`, the way the screens name a repository and filter on it. */
+export function repoHostPath(repo: { readonly host: string; readonly path: string }): string {
   return `${repo.host}/${repo.path}`;
+}
+
+/** `host/path` in lower case: one key per repository, however its host or path is written. */
+export function repoKey(repo: { readonly host: string; readonly path: string }): string {
+  return repoHostPath(repo).toLowerCase();
 }
 
 /** Web page of the repository on its forge. */

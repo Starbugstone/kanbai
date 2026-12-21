@@ -1,8 +1,6 @@
-import { resolveRepoFilter, type Refusal, type RepoRef } from '@kanbai/core';
-import { normalizeHost } from '@kanbai/forges';
+import { refuse, resolveRepoFilter, unwrap, type RepoRef } from '@kanbai/core';
+import { normalizeHost, type Services } from '@kanbai/forges';
 import { z } from 'zod';
-import { refuse } from '../errors.js';
-import type { Services } from '@kanbai/forges';
 
 /**
  * The followed repository at `host` and `path`, as the configuration spells it. Hosts and paths
@@ -48,27 +46,8 @@ export async function filterRepos(
   return values.map((value) => unwrap(resolveRepoFilter(value, repos)).repo);
 }
 
-/** The success of a service result. A refusal is thrown, for the error handler to answer it. */
-export function unwrap<Result extends { readonly ok: boolean }>(
-  result: Result,
-): Extract<Result, { readonly ok: true }> {
-  if (!result.ok) {
-    refuse(result as unknown as Refusal<string, unknown>);
-  }
-  return result as Extract<Result, { readonly ok: true }>;
-}
-
 function trimSlashes(path: string): string {
   return path.trim().replace(/^\/+|\/+$/g, '');
-}
-
-/** The success of a service result without its `ok` field, as a response body. */
-export function successBody<Result extends { readonly ok: boolean }>(
-  result: Result,
-): Omit<Extract<Result, { readonly ok: true }>, 'ok'> {
-  const { ok, ...body } = unwrap(result);
-  void ok;
-  return body;
 }
 
 /**
@@ -79,13 +58,30 @@ export function successBody<Result extends { readonly ok: boolean }>(
  */
 export const TASK = '/:host/:path{.+}/:number{[1-9][0-9]*}';
 
+/** A repository in a URL or a body: its host and its path. */
+export const repoHostPath = z.strictObject({ host: z.string().min(1), path: z.string().min(1) });
+
+/** A positive integer in a URL parameter or query string, the number of an issue or of a sprint (`what`). */
+export function positiveNumberParam(what: 'issue' | 'sprint') {
+  const article = what === 'issue' ? 'an' : 'a';
+  return z
+    .string()
+    .regex(/^[1-9]\d*$/, `Expected ${article} ${what} number (1, 2, …).`)
+    .transform(Number)
+    .refine(Number.isSafeInteger, `The ${what} number is too large.`);
+}
+
 /** Params of `TASK`. */
 export const taskParam = z.strictObject({
-  host: z.string().min(1),
-  path: z.string().min(1),
-  number: z
-    .string()
-    .regex(/^[1-9]\d*$/)
-    .transform(Number)
-    .refine(Number.isSafeInteger, 'The issue number is too large.'),
+  ...repoHostPath.shape,
+  number: positiveNumberParam('issue'),
 });
+
+/** An empty value stands for "none": `?assignee=` matches the unassigned tasks. */
+export const orNone = z.string().transform((value) => (value === '' ? null : value));
+
+/** A boolean query flag (`?flag=true` or `?flag=false`). */
+export const booleanFlag = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+/** An optional boolean query flag that defaults to `false` when omitted. */
+export const optionalBooleanFlag = booleanFlag.optional().transform((value) => value ?? false);

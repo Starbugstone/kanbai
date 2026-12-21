@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectForge, resolveHost } from './host.js';
+import { resolveHost } from './host.js';
 
 describe('resolveHost', () => {
   it('uses api.github.com for github.com', () => {
@@ -16,12 +16,14 @@ describe('resolveHost', () => {
     });
   });
 
-  it('uses /api/v4 on GitLab, public or self-managed, without GraphQL', () => {
+  it('uses /api/v4 and /api/graphql on GitLab, public or self-managed', () => {
     expect(resolveHost('gitlab', 'gitlab.com')).toEqual({
       restBaseUrl: 'https://gitlab.com/api/v4',
+      graphqlUrl: 'https://gitlab.com/api/graphql',
     });
     expect(resolveHost('gitlab', 'gitlab.example.com:8443')).toEqual({
       restBaseUrl: 'https://gitlab.example.com:8443/api/v4',
+      graphqlUrl: 'https://gitlab.example.com:8443/api/graphql',
     });
   });
 
@@ -45,17 +47,5 @@ describe('resolveHost', () => {
     expect(() => resolveHost('gitlab', 'glpat-s3cr3t@evil.example')).toThrow(
       '"***@evil.example" is not a forge host',
     );
-  });
-});
-
-describe('detectForge', () => {
-  it('knows the two public hosts', () => {
-    expect(detectForge('github.com')).toBe('github');
-    expect(detectForge('GitLab.com')).toBe('gitlab');
-  });
-
-  it('returns null for a self-hosted host', () => {
-    expect(detectForge('gitlab.example.com')).toBeNull();
-    expect(detectForge('github.example.com')).toBeNull();
   });
 });

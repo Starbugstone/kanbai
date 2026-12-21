@@ -4,6 +4,7 @@ import {
   formatHours,
   hoursOf,
   isTracked,
+  localDate,
   parseHours,
   trackedIntervals,
   trackedMs,
@@ -274,5 +275,17 @@ describe('native statuses', () => {
         statusEvents: [status('In dev', 'in-progress', 2)],
       }),
     ).toEqual([{ from: at(1), to: null }]);
+  });
+});
+
+describe('localDate', () => {
+  it('writes the calendar date of the time zone', () => {
+    expect(localDate('2026-11-28T23:30:00.000Z', 'UTC')).toBe('2026-11-28');
+    expect(localDate('2026-11-28T23:30:00.000Z', 'Europe/Paris')).toBe('2026-11-29');
+    expect(localDate('2026-11-28T03:30:00.000Z', 'America/New_York')).toBe('2026-11-27');
+  });
+
+  it('rejects an invalid timestamp', () => {
+    expect(() => localDate('yesterday')).toThrow(RangeError);
   });
 });

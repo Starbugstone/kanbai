@@ -550,7 +550,7 @@ describe('kanbai list', () => {
     }
   });
 
-  it('filters on the assignee, the type and the anomalies, like the web UI', async () => {
+  it('filters on the assignee and the type, like the web UI', async () => {
     // The current user is carol, so that @me cannot match the login "me" by chance.
     const forge = createFakeForge({
       ...seed,
@@ -579,7 +579,6 @@ describe('kanbai list', () => {
     expect(await numbers(['--type', 'bugfix', '--untyped', '--priority', 'high'])).toEqual([
       AVAILABLE,
     ]);
-    expect(await numbers(['--needs-attention'])).toEqual([6]);
 
     // @me is the current user of the host, as with gh and glab.
     await runJson<TaskOutput>(['assign', 'acme/api#4', '--me'], runtime);

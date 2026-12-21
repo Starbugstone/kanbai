@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createWriteQueue } from '../../composables/useOptimisticField.js';
 import { fakeApi, type FakeRoutes } from '../../testing/fake-api.js';
 import ClosingStatusSelect from './ClosingStatusSelect.vue';
 import type { ClosingTask } from './closing.js';
@@ -11,6 +12,7 @@ const ONGOING: ClosingTask = {
   ref: { repo: REPO, number: 13 },
   title: 'Rate limit',
   webUrl: 'https://github.com/acme/api/issues/13',
+  type: 'bugfix',
   assignee: 'alice',
   status: 'in-progress',
   estimate: 5,
@@ -50,10 +52,10 @@ function held() {
   return { route, answer: (response: Response) => give(response) };
 }
 
-function mountSelect(routes: FakeRoutes = {}, disabled = false) {
+function mountSelect(routes: FakeRoutes = {}, disabled = false, queue = createWriteQueue()) {
   const api = fakeApi(routes);
   const wrapper = mount(ClosingStatusSelect, {
-    props: { task: ONGOING, disabled },
+    props: { task: ONGOING, disabled, queue },
     global: { provide: api.provide },
     attachTo: document.body,
   });
@@ -69,7 +71,7 @@ const inDialog = <E extends HTMLElement = HTMLElement>(testId: string) =>
   dialog()?.querySelector<E>(`[data-testid="${testId}"]`) ?? null;
 
 async function typeReason(value: string) {
-  const field = inDialog<HTMLTextAreaElement>('closing-abandon-reason');
+  const field = inDialog<HTMLInputElement>('closing-abandon-reason');
   if (field === null) throw new Error('No reason field.');
   field.value = value;
   field.dispatchEvent(new Event('input'));
@@ -171,10 +173,10 @@ describe('ClosingStatusSelect', () => {
       expect(api.requests).toEqual([]);
       expect(select(wrapper).element.value).toBe('in-progress');
       expect(dialog()?.textContent).toContain('Abandon acme/api#13?');
-      expect(inDialog<HTMLButtonElement>('closing-abandon-confirm')?.disabled).toBe(true);
+      expect(inDialog<HTMLButtonElement>('confirm-confirm')?.disabled).toBe(true);
 
       await typeReason('Out of scope');
-      inDialog('closing-abandon-confirm')?.click();
+      inDialog('confirm-confirm')?.click();
       await flushPromises();
 
       expect(bodies).toEqual([{ reason: 'Out of scope' }]);
@@ -183,13 +185,42 @@ describe('ClosingStatusSelect', () => {
       expect(wrapper.emitted('changed')).toEqual([[{ status: 'abandoned', assignee: 'alice' }]]);
     });
 
+    it('takes the reason on one line and confirms on Enter once it is given', async () => {
+      const bodies: unknown[] = [];
+      const { wrapper, api } = mountSelect({
+        [`POST ${TASK_URL}/abandon`]: async (request) => {
+          bodies.push(await request.json());
+          return body('abandoned');
+        },
+      });
+      const enter = () =>
+        inDialog('closing-abandon-reason')?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+
+      await select(wrapper).setValue('abandoned');
+      await flushPromises();
+      expect(inDialog<HTMLInputElement>('closing-abandon-reason')?.type).toBe('text');
+      enter();
+      await flushPromises();
+      expect(api.requests).toEqual([]);
+
+      await typeReason('Out of scope');
+      enter();
+      await flushPromises();
+
+      expect(bodies).toEqual([{ reason: 'Out of scope' }]);
+      expect(dialog()).toBeNull();
+      expect(select(wrapper).element.value).toBe('abandoned');
+    });
+
     it('writes nothing when cancelled', async () => {
       const { wrapper, api } = mountSelect();
 
       await select(wrapper).setValue('abandoned');
       await flushPromises();
       await typeReason('Out of scope');
-      inDialog('closing-abandon-cancel')?.click();
+      inDialog('confirm-cancel')?.click();
       await flushPromises();
 
       expect(dialog()).toBeNull();
@@ -204,21 +235,70 @@ describe('ClosingStatusSelect', () => {
       await select(wrapper).setValue('abandoned');
       await flushPromises();
       await typeReason('Out of scope');
-      inDialog('closing-abandon-confirm')?.click();
+      inDialog('confirm-confirm')?.click();
       await flushPromises();
-      expect(inDialog<HTMLButtonElement>('closing-abandon-confirm')?.disabled).toBe(true);
-      expect(inDialog<HTMLButtonElement>('closing-abandon-cancel')?.disabled).toBe(true);
+      expect(inDialog<HTMLButtonElement>('confirm-confirm')?.disabled).toBe(true);
+      expect(inDialog<HTMLButtonElement>('confirm-cancel')?.disabled).toBe(true);
 
       write.answer(refusal('already-closed', 'acme/api#13 is closed.'));
       await flushPromises();
 
-      expect(dialog()?.textContent).toContain('Not done.');
       expect(dialog()?.textContent).toContain('acme/api#13 is closed.');
-      expect(inDialog<HTMLTextAreaElement>('closing-abandon-reason')?.value).toBe('Out of scope');
+      expect(inDialog<HTMLInputElement>('closing-abandon-reason')?.value).toBe('Out of scope');
+      expect(inDialog<HTMLInputElement>('closing-abandon-reason')?.readOnly).toBe(false);
       // Shown in the dialog only, not under the select too.
       expect(wrapper.find('[data-testid="closing-status-error"]').exists()).toBe(false);
       expect(select(wrapper).element.value).toBe('in-progress');
       expect(wrapper.emitted('changed')).toBeUndefined();
+    });
+
+    it('stays locked while it waits behind another write of the task, and sends the reason confirmed', async () => {
+      const bodies: unknown[] = [];
+      const queue = createWriteQueue();
+      // A type write of the task, still on its way.
+      let release: () => void = () => undefined;
+      void queue(() => new Promise<void>((resolve) => (release = resolve)));
+      const { wrapper } = mountSelect(
+        {
+          [`POST ${TASK_URL}/abandon`]: async (request) => {
+            bodies.push(await request.json());
+            return body('abandoned');
+          },
+        },
+        false,
+        queue,
+      );
+      const enter = () =>
+        inDialog('closing-abandon-reason')?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+
+      await select(wrapper).setValue('abandoned');
+      await flushPromises();
+      await typeReason('Out of scope');
+      enter();
+      await flushPromises();
+      // The reason sent is the one confirmed: it cannot change while the abandon waits.
+      expect(inDialog<HTMLInputElement>('closing-abandon-reason')?.readOnly).toBe(true);
+      expect(inDialog<HTMLButtonElement>('confirm-cancel')?.disabled).toBe(true);
+      expect(inDialog<HTMLButtonElement>('confirm-confirm')?.disabled).toBe(true);
+
+      // Neither a second Enter, Cancel nor Escape closes it meanwhile.
+      enter();
+      inDialog('confirm-cancel')?.click();
+      inDialog('closing-abandon-reason')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await flushPromises();
+      expect(dialog()).not.toBeNull();
+      expect(bodies).toEqual([]);
+
+      release();
+      await flushPromises();
+
+      expect(bodies).toEqual([{ reason: 'Out of scope' }]);
+      expect(dialog()).toBeNull();
+      expect(select(wrapper).element.value).toBe('abandoned');
     });
   });
 });

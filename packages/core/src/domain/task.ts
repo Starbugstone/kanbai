@@ -97,6 +97,51 @@ export function deriveStatus(snapshot: Pick<IssueSnapshot, 'state' | 'labels' | 
 const quoted = (labels: readonly string[]): string =>
   labels.map((label) => `"${label}"`).join(', ');
 
+const SINGLE_KEY_LABELS = {
+  type: {
+    parse: parseTypeLabel,
+    missing: 'missing-type',
+    multiple: 'multiple-types',
+    unknown: 'unknown-type',
+    verb: 'defined',
+  },
+  team: {
+    parse: parseTeamLabel,
+    missing: 'missing-team',
+    multiple: 'multiple-teams',
+    unknown: 'unknown-team',
+    verb: 'declared',
+  },
+} as const;
+
+function deriveSingleKeyLabel(
+  labels: readonly string[],
+  kind: keyof typeof SINGLE_KEY_LABELS,
+  known: readonly string[],
+): { readonly value: string | null; readonly anomalies: Anomaly[] } {
+  const spec = SINGLE_KEY_LABELS[kind];
+  const anomalies: Anomaly[] = [];
+  const matched = labels.filter((label) => spec.parse(label) !== null);
+  const keys = matched.flatMap((label) => spec.parse(label) ?? []);
+  if (keys.length === 0) {
+    anomalies.push({ code: spec.missing, message: `The issue has no ${kind}:* label.` });
+  } else if (keys.length > 1) {
+    anomalies.push({
+      code: spec.multiple,
+      message: `The issue has several ${kind} labels: ${quoted(matched)}.`,
+    });
+  }
+  for (const key of keys) {
+    if (!known.includes(key)) {
+      anomalies.push({
+        code: spec.unknown,
+        message: `The ${kind} "${key}" is not ${spec.verb} in .kanbai.yaml.`,
+      });
+    }
+  }
+  return { value: keys.length === 1 ? (keys[0] ?? null) : null, anomalies };
+}
+
 /**
  * Derives the task facts of an issue. `knownTypes` are the type keys of the repository's
  * `.kanbai.yaml`, `knownTeams` its team keys, null when it declares no team (team labels are then
@@ -108,50 +153,11 @@ export function deriveTask(
   knownTeams: readonly string[] | null = null,
 ): TaskFacts {
   const labels = [...new Set(snapshot.labels)];
-  const anomalies: Anomaly[] = [];
-
-  const typeLabels = labels.filter((label) => parseTypeLabel(label) !== null);
-  const typeKeys = typeLabels.flatMap((label) => parseTypeLabel(label) ?? []);
-  if (typeKeys.length === 0) {
-    anomalies.push({ code: 'missing-type', message: 'The issue has no type:* label.' });
-  } else if (typeKeys.length > 1) {
-    anomalies.push({
-      code: 'multiple-types',
-      message: `The issue has several type labels: ${quoted(typeLabels)}.`,
-    });
-  }
-  for (const key of typeKeys) {
-    if (!knownTypes.includes(key)) {
-      anomalies.push({
-        code: 'unknown-type',
-        message: `The type "${key}" is not defined in .kanbai.yaml.`,
-      });
-    }
-  }
-  const type = typeKeys.length === 1 ? (typeKeys[0] ?? null) : null;
-
-  let team: string | null = null;
-  if (knownTeams !== null) {
-    const teamLabels = labels.filter((label) => parseTeamLabel(label) !== null);
-    const teamKeys = teamLabels.flatMap((label) => parseTeamLabel(label) ?? []);
-    if (teamKeys.length === 0) {
-      anomalies.push({ code: 'missing-team', message: 'The issue has no team:* label.' });
-    } else if (teamKeys.length > 1) {
-      anomalies.push({
-        code: 'multiple-teams',
-        message: `The issue has several team labels: ${quoted(teamLabels)}.`,
-      });
-    }
-    for (const key of teamKeys) {
-      if (!knownTeams.includes(key)) {
-        anomalies.push({
-          code: 'unknown-team',
-          message: `The team "${key}" is not declared in .kanbai.yaml.`,
-        });
-      }
-    }
-    team = teamKeys.length === 1 ? (teamKeys[0] ?? null) : null;
-  }
+  const typeResult = deriveSingleKeyLabel(labels, 'type', knownTypes);
+  const teamResult = knownTeams === null ? null : deriveSingleKeyLabel(labels, 'team', knownTeams);
+  const type = typeResult.value;
+  const team = teamResult?.value ?? null;
+  const anomalies: Anomaly[] = [...typeResult.anomalies, ...(teamResult?.anomalies ?? [])];
 
   const priorities = PRIORITIES.filter((priority) =>
     labels.some((label) => parsePriorityLabel(label) === priority),

@@ -2,8 +2,8 @@ import type { InferResponseType } from 'hono/client';
 import { z } from 'zod';
 import type { ApiClient } from '../../api.js';
 import type { PillTone } from '../ui/pill.js';
-import { FORGE_NAMES, type RepoRef } from '../repositories/repositories.js';
-import { sprintTitle } from '../sprint/sprint.js';
+import { FORGE_NAMES, repoHostPath, type RepoRef } from '../repositories/repositories.js';
+import { sprintTitle } from '@kanbai/sprint-planning';
 
 type TaskEndpoint = ApiClient['api']['tasks'][':host'][':path{.+}'][':number{[1-9][0-9]*}'];
 
@@ -40,6 +40,29 @@ export interface TaskParam {
 
 export function taskParam(task: Pick<TaskDetail, 'repo' | 'number'>): TaskParam {
   return { host: task.repo.host, path: task.repo.path, number: String(task.number) };
+}
+
+/** `PUT …/type` of a task: an empty type removes it. */
+export function typeWrite(task: Pick<TaskDetail, 'repo' | 'number'>, type: string | null) {
+  return (api: ApiClient) =>
+    taskEndpoint(api).type.$put({ param: taskParam(task), json: { type: type ?? '' } });
+}
+
+/** A choice of a type select: a type key, marked when `.kanbai.yaml` does not list it. */
+export interface TypeChoice {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
+ * The choices of a type select: the repository's types, plus the task's own when `.kanbai.yaml`
+ * does not list it (`bugfix (unknown)`), so that the select still shows it. Without types (rules
+ * not known), the task's own type is not marked: nothing says it is unknown.
+ */
+export function typeChoices(types: readonly string[], current: string | null): TypeChoice[] {
+  const keys = current === null || types.includes(current) ? types : [...types, current];
+  const unknown = (key: string) => types.length > 0 && !types.includes(key);
+  return keys.map((key) => ({ value: key, label: unknown(key) ? `${key} (unknown)` : key }));
 }
 
 /** The endpoints of one task in the typed client. */
@@ -83,7 +106,7 @@ const normalize = (text: string) =>
  */
 export function matchRepos(name: string, followed: readonly RepoRef[]): RepoRef[] {
   const wanted = normalize(name);
-  const byHost = followed.filter((repo) => normalize(`${repo.host}/${repo.path}`) === wanted);
+  const byHost = followed.filter((repo) => normalize(repoHostPath(repo)) === wanted);
   return byHost.length > 0 ? byHost : followed.filter((repo) => normalize(repo.path) === wanted);
 }
 
@@ -102,14 +125,10 @@ export const STATUS_TONES: Readonly<Record<TaskStatus, PillTone>> = {
   abandoned: 'neutral',
 };
 
-export const PRIORITY_LABELS: Readonly<Record<Priority, string>> = {
-  critical: 'Critical',
-  high: 'High',
-  normal: 'Normal',
-  low: 'Low',
-};
-
-export const PRIORITIES: readonly Priority[] = ['critical', 'high', 'normal', 'low'];
+/** Every status a task can have, derived from `STATUS_TONES` so a new status cannot be missed. */
+export const TASK_STATUSES: readonly TaskStatus[] = Object.keys(STATUS_TONES).filter(
+  (key): key is TaskStatus => Object.hasOwn(STATUS_TONES, key),
+);
 
 /** "Open on GitHub" / "Open on GitLab". */
 export function forgeLinkLabel(repo: RepoRef): string {

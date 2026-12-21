@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # Its token is read-only: the dependencies run there.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  # The only job that can write, and it installs nothing. Its actions are pinned to a commit. The
+  # checkout uses the job's token to fetch two files and does not keep it; the last step gets it
+  # as GH_TOKEN.
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One publication at a time, in the order the jobs reach the queue (`queue: max` keeps up to
+    # 100 waiting ones instead of cancelling all but the last). The order does not matter: each
+    # one marks itself "Latest" only when no published release is newer.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/publish-release.js
+            packages/cli/src/version.ts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - run: node scripts/publish-release.js "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/kanbai.tgz" "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

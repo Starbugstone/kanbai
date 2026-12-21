@@ -1,8 +1,8 @@
 import type { InferRequestType, InferResponseType } from 'hono/client';
 import type { LocationQuery, LocationQueryRaw } from 'vue-router';
 import type { ApiClient } from '../../api.js';
-import { parseDecimal } from '../../decimal.js';
-import type { FollowedRepository } from '../repositories/repositories.js';
+import { repoHostPath, type FollowedRepository } from '../repositories/repositories.js';
+import { STATUS_LABELS } from '../task/task.js';
 import type { PillTone } from '../ui/pill.js';
 
 type BacklogBody = InferResponseType<ApiClient['api']['backlog']['$get'], 200>;
@@ -23,19 +23,13 @@ export const PRIORITIES: readonly { value: Priority; label: string; tone: PillTo
 ];
 
 /** Statuses of the backlog. Done and abandoned tasks are closed, so never in it. */
-export const BACKLOG_STATUSES: readonly { value: Status; label: string; tone: PillTone }[] = [
-  { value: 'todo', label: 'To do', tone: 'neutral' },
-  { value: 'in-progress', label: 'In progress', tone: 'accent' },
+const BACKLOG_STATUSES: readonly { value: Status; label: string }[] = [
+  { value: 'todo', label: STATUS_LABELS.todo },
+  { value: 'in-progress', label: STATUS_LABELS['in-progress'] },
 ];
 
 export function priorityOf(priority: Priority): { label: string; tone: PillTone } {
   return PRIORITIES.find((item) => item.value === priority) ?? { label: priority, tone: 'neutral' };
-}
-
-export function statusOf(status: Status): { label: string; tone: PillTone } {
-  const known = BACKLOG_STATUSES.find((item) => item.value === status);
-  if (known !== undefined) return known;
-  return { label: status === 'done' ? 'Done' : 'Abandoned', tone: 'neutral' };
 }
 
 /** What the colored band on the left of a backlog row says. */
@@ -44,6 +38,15 @@ export interface RowState {
   /** Every state that applies, for the tooltip and screen readers: `Blocked · In progress`. */
   readonly label: string;
 }
+
+/** Left status stripe color class for each `RowState['state']` (backlog row and Kanban card). */
+export const ROW_STRIPES: Record<RowState['state'], string> = {
+  blocked: 'bg-danger',
+  attention: 'bg-warning',
+  'in-progress': 'bg-accent',
+  ready: 'bg-success',
+  none: 'bg-transparent',
+};
 
 /**
  * The band of a backlog row: red when blocked, else yellow when it needs attention (an anomaly,
@@ -78,7 +81,7 @@ export function rowState(
         : item.ready
           ? 'ready'
           : 'none';
-  return { state, label: parts.length === 0 ? statusOf(item.status).label : parts.join(' · ') };
+  return { state, label: parts.length === 0 ? STATUS_LABELS[item.status] : parts.join(' · ') };
 }
 
 /** Order of the backlog list, as `GET /api/backlog` takes it in `sort`. */
@@ -125,39 +128,15 @@ export function sprintTasksToQuery(sprintTasks: SprintTasks): LocationQueryRaw {
   return sprintTasks === 'shown' ? { sprintTasks } : {};
 }
 
-/** Display names of the repositories, by `repoKey`: the name set on the Repositories screen. */
+/** Display names of the repositories, by `repoHostPath`: the name set on the Repositories screen. */
 export function repoNames(
   repos: readonly { readonly repo: { host: string; path: string }; readonly name: string | null }[],
 ): Map<string, string> {
   return new Map(
-    repos.flatMap((item) => (item.name === null ? [] : [[repoKey(item.repo), item.name] as const])),
+    repos.flatMap((item) =>
+      item.name === null ? [] : [[repoHostPath(item.repo), item.name] as const],
+    ),
   );
-}
-
-/** `host/path`, the way the backlog names and filters a repository. */
-export function repoKey(repo: { readonly host: string; readonly path: string }): string {
-  return `${repo.host}/${repo.path}`;
-}
-
-/** Route of the task detail screen: the `#` of the reference percent-encoded. */
-export function taskRoute(ref: string): string {
-  return `/tasks/${ref.replace('#', '%23')}`;
-}
-
-/** The URL `param` of the task routes. */
-export function taskParam(item: Pick<BacklogItem, 'repo' | 'number'>) {
-  return { host: item.repo.host, path: item.repo.path, number: String(item.number) };
-}
-
-/**
- * Story points typed by the user: `undefined` when left empty, `null` when not a number ≥ 0
- * (the server checks the canonical format).
- */
-export function parseStoryPoints(text: string): number | null | undefined {
-  const trimmed = text.trim();
-  if (trimmed === '') return undefined;
-  const value = parseDecimal(trimmed);
-  return value !== undefined && value >= 0 ? value : null;
 }
 
 /**
@@ -172,7 +151,6 @@ export interface BacklogFilters {
   assignee: string[];
   ready: ('true' | 'false')[];
   blocked: ('true' | 'false')[];
-  anomalies: 'true'[];
 }
 
 export type FilterKey = keyof BacklogFilters;
@@ -190,7 +168,7 @@ export interface FilterGroup {
   readonly choices: readonly FilterChoice[];
 }
 
-export const FILTER_KEYS: readonly FilterKey[] = [
+const FILTER_KEYS: readonly FilterKey[] = [
   'repo',
   'type',
   'priority',
@@ -198,7 +176,6 @@ export const FILTER_KEYS: readonly FilterKey[] = [
   'assignee',
   'ready',
   'blocked',
-  'anomalies',
 ];
 
 /** Values a filter accepts, when it is a closed list; free text otherwise. */
@@ -207,7 +184,6 @@ const ALLOWED: Partial<Record<FilterKey, readonly string[]>> = {
   status: BACKLOG_STATUSES.map((item) => item.value),
   ready: ['true', 'false'],
   blocked: ['true', 'false'],
-  anomalies: ['true'],
 };
 
 /** Filters where an empty value has a meaning ("no type", "unassigned"). */
@@ -222,7 +198,6 @@ export function emptyFilters(): BacklogFilters {
     assignee: [],
     ready: [],
     blocked: [],
-    anomalies: [],
   };
 }
 
@@ -251,62 +226,72 @@ export function filtersFromQuery(query: LocationQuery): BacklogFilters {
 }
 
 /** The URL query of the filters, without the empty ones. */
-export function filtersToQuery(filters: BacklogFilters): LocationQueryRaw {
-  const query: LocationQueryRaw = {};
+export function filtersToQuery(filters: BacklogFilters): Record<string, string[]> {
+  const query: Record<string, string[]> = {};
   for (const key of FILTER_KEYS) {
     if (filters[key].length > 0) query[key] = [...filters[key]];
   }
   return query;
 }
 
+/**
+ * Whether the Ready and Blocked filters are exactly Not ready and Not blocked: the Needs attention
+ * button of the backlog is then on. Not the yellow band of a row (`rowState`), which also marks
+ * Ready tasks with an anomaly.
+ */
+export function isNotReadyNotBlocked(filters: Pick<BacklogFilters, 'ready' | 'blocked'>): boolean {
+  return (
+    filters.ready.length === 1 &&
+    filters.ready[0] === 'false' &&
+    filters.blocked.length === 1 &&
+    filters.blocked[0] === 'false'
+  );
+}
+
+/**
+ * The Needs attention button: sets Ready and Blocked to Not ready and Not blocked, or clears both
+ * when they are exactly that. The other filters stay.
+ */
+export function toggleNotReadyNotBlocked(filters: BacklogFilters): BacklogFilters {
+  return isNotReadyNotBlocked(filters)
+    ? { ...filters, ready: [], blocked: [] }
+    : { ...filters, ready: ['false'], blocked: ['false'] };
+}
+
 export function hasFilters(filters: BacklogFilters): boolean {
   return FILTER_KEYS.some((key) => filters[key].length > 0);
 }
 
-/** Type keys of each followed repository with valid rules, by `repoKey`. */
+/** Type keys of each followed repository with valid rules, by `repoHostPath`. */
 export function typesByRepo(repos: readonly FollowedRepository[]): Map<string, string[]> {
   return new Map(
     repos.flatMap((item) =>
-      item.rules.status === 'ok' ? [[repoKey(item.repo), Object.keys(item.rules.rules.types)]] : [],
+      item.rules.status === 'ok'
+        ? [[repoHostPath(item.repo), Object.keys(item.rules.rules.types)]]
+        : [],
     ),
   );
 }
 
 /**
- * Story points rule of a task's type, from its repository's rules. `undefined` when the type or
- * the rules are not known.
- */
-export function storyPointsRule(
-  repos: readonly FollowedRepository[],
-  item: Pick<BacklogItem, 'repo' | 'type'>,
-): 'required' | 'optional' | undefined {
-  if (item.type === null) return undefined;
-  const entry = repos.find(
-    (candidate) =>
-      candidate.repo.host.toLowerCase() === item.repo.host.toLowerCase() &&
-      candidate.repo.path.toLowerCase() === item.repo.path.toLowerCase(),
-  );
-  if (entry?.rules.status !== 'ok') return undefined;
-  return entry.rules.rules.types[item.type]?.storyPoints;
-}
-
-/**
- * The drop-downs of the backlog filters: the followed repositories, their types, priorities,
- * statuses, the assignees seen so far (`login` → label), Ready, Blocked and Needs attention.
+ * The drop-downs of the backlog filters: the followed repositories, their types (plus
+ * `extraTypes`, those seen on tasks), priorities, statuses, the assignees seen so far
+ * (`login` → label), Ready and Blocked.
  */
 export function backlogFilterGroups(
   repos: readonly FollowedRepository[],
   knownAssignees: ReadonlyMap<string, string>,
+  extraTypes: Iterable<string> = [],
 ): FilterGroup[] {
-  const types = [...new Set([...typesByRepo(repos).values()].flat())].sort();
+  const types = [...new Set([...extraTypes, ...[...typesByRepo(repos).values()].flat()])].sort();
   const assignees = [...knownAssignees.entries()].sort(([a], [b]) => a.localeCompare(b));
   return [
     {
       key: 'repo',
       title: 'Repository',
       choices: repos.map((item) => ({
-        value: repoKey(item.repo),
-        label: item.name ?? repoKey(item.repo),
+        value: repoHostPath(item.repo),
+        label: item.name ?? repoHostPath(item.repo),
       })),
     },
     {
@@ -343,18 +328,13 @@ export function backlogFilterGroups(
         { value: 'false', label: 'Not blocked' },
       ],
     },
-    {
-      key: 'anomalies',
-      title: 'Needs attention',
-      choices: [{ value: 'true', label: 'Needs attention only' }],
-    },
   ];
 }
 
 /** Adds the assignees of `items` to `known` (`login` → `Name (login)`), in a new map. */
 export function withAssignees(
   known: ReadonlyMap<string, string>,
-  items: readonly BacklogItem[],
+  items: readonly Pick<BacklogItem, 'assignee'>[],
 ): Map<string, string> {
   const assignees = new Map(known);
   for (const item of items) {

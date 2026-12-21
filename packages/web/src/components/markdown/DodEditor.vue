@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
-import { formatDod, parseDod, type DodCriterion } from '../../markdown/dod.js';
+import { formatDod, parseDod, sameCriteria, type DodCriterion } from '../../markdown/dod.js';
 import AppButton from '../ui/AppButton.vue';
 import AppIcon from '../ui/AppIcon.vue';
 import MarkdownEditor from './MarkdownEditor.vue';
@@ -12,11 +12,12 @@ import MarkdownEditor from './MarkdownEditor.vue';
  * hidden. "Edit as Markdown" switches to a `- [ ] text` task list in a `MarkdownEditor`, read back
  * into criteria as it is typed. Map the value with `dodForCreation` or `dodForEdit` for the API.
  */
-const props = withDefaults(defineProps<{ label?: string; checkable?: boolean }>(), {
-  label: 'Definition of Done',
+const props = withDefaults(defineProps<{ checkable?: boolean }>(), {
   checkable: false,
 });
 const model = defineModel<DodCriterion[]>({ required: true });
+
+const LABEL = 'Definition of Done';
 
 interface Row {
   readonly id: number;
@@ -26,9 +27,6 @@ interface Row {
 
 let nextId = 0;
 const toRow = (criterion: DodCriterion): Row => ({ id: nextId++, ...criterion });
-const sameCriteria = (a: readonly DodCriterion[], b: readonly DodCriterion[]) =>
-  a.length === b.length &&
-  a.every((item, index) => item.text === b[index]?.text && item.checked === b[index]?.checked);
 
 /** The criteria with a stable key each, so that inputs keep their focus while rows move. */
 const rows = ref<Row[]>(model.value.map(toRow));
@@ -98,12 +96,14 @@ function onEnter(index: number, event: KeyboardEvent): void {
 }
 
 function setText(row: Row, event: Event): void {
-  row.text = (event.target as HTMLInputElement).value;
+  if (!(event.target instanceof HTMLInputElement)) return;
+  row.text = event.target.value;
   emitRows();
 }
 
 function setChecked(row: Row, event: Event): void {
-  row.checked = (event.target as HTMLInputElement).checked;
+  if (!(event.target instanceof HTMLInputElement)) return;
+  row.checked = event.target.checked;
   emitRows();
 }
 
@@ -119,7 +119,7 @@ function onRawInput(text: string): void {
   emitRows();
 }
 
-const ariaText = (index: number) => `${props.label}: criterion ${index + 1}`;
+const ariaText = (index: number) => `${LABEL}: criterion ${index + 1}`;
 </script>
 
 <template>
@@ -140,7 +140,7 @@ const ariaText = (index: number) => `${props.label}: criterion ${index + 1}`;
     <MarkdownEditor
       v-if="raw"
       :model-value="rawText"
-      :label="label"
+      :label="LABEL"
       :placeholder="checkable ? '- [ ] A verifiable criterion' : '- A verifiable criterion'"
       @update:model-value="onRawInput"
     />

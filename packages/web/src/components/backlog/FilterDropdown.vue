@@ -1,4 +1,6 @@
 <script setup lang="ts" generic="Value extends string">
+import { filterPillClass } from '../ui/pill.js';
+
 /**
  * One drop-down of the backlog filters bar: a pill-shaped button (its text in the default slot)
  * that opens a list of choices, checkboxes for a filter or radio buttons for a single choice.
@@ -20,12 +22,8 @@ const emit = defineEmits<{ change: [value: Value, checked: boolean]; toggle: [ev
 <template>
   <details class="relative" :data-testid="`filter-${id}`" @toggle="emit('toggle', $event)">
     <summary
-      class="inline-flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium select-none [&::-webkit-details-marker]:hidden"
-      :class="
-        active
-          ? 'border-accent bg-accent-soft text-accent-text'
-          : 'border-border-strong bg-surface text-text-secondary hover:bg-surface-hover'
-      "
+      class="list-none [&::-webkit-details-marker]:hidden"
+      :class="filterPillClass(active)"
       :data-testid="`filter-toggle-${id}`"
     >
       <slot />

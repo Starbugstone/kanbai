@@ -60,6 +60,11 @@ export interface FakeForge extends ForgeClient {
   ): Promise<IssueSnapshot>;
   /** Posts a comment as `user`. */
   commentAsUser(path: string, number: number, user: string, body: string): Promise<ForgeComment>;
+  /**
+   * Replaces the body of a comment, as someone did it on the forge. Throws `ForgeNotFoundError`
+   * when missing.
+   */
+  editCommentAsUser(path: string, commentId: string, body: string): Promise<ForgeComment>;
   /** Deletes a comment, as someone did it on the forge. Throws `ForgeNotFoundError` when missing. */
   deleteCommentAsUser(path: string, commentId: string): Promise<void>;
   /** Files stored with `uploadFile` in the repository, oldest first. */
@@ -644,6 +649,20 @@ export function createFakeForge(
       return addComment(issueAt(path, number), user, body);
     },
 
+    async editCommentAsUser(path, commentId, body) {
+      for (const issue of repoAt(path).issues.values()) {
+        const comment = issue.comments.find((candidate) => candidate.id === commentId);
+        if (!comment) continue;
+        if (comment.body !== body) {
+          comment.body = body;
+          comment.updatedAt = now();
+          issue.updatedAt = comment.updatedAt;
+        }
+        return commentOf(comment);
+      }
+      throw notFound(`Comment ${commentId} not found in ${path} on ${host}.`);
+    },
+
     async deleteCommentAsUser(path, commentId) {
       for (const issue of repoAt(path).issues.values()) {
         const index = issue.comments.findIndex((candidate) => candidate.id === commentId);
@@ -762,20 +781,6 @@ export function createFakeForge(
 
     async createComment(path, number, body) {
       return addComment(issueAt(path, number), currentUser.login, body);
-    },
-
-    async updateComment(path, commentId, body) {
-      for (const issue of repoAt(path).issues.values()) {
-        const comment = issue.comments.find((candidate) => candidate.id === commentId);
-        if (!comment) continue;
-        if (comment.body !== body) {
-          comment.body = body;
-          comment.updatedAt = now();
-          issue.updatedAt = comment.updatedAt;
-        }
-        return commentOf(comment);
-      }
-      throw notFound(`Comment ${commentId} not found in ${path} on ${host}.`);
     },
 
     async listAssignableUsers(path) {

@@ -1,29 +1,61 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref, useId, watch } from 'vue';
 import { ApiError } from '../../api.js';
 import { useApi } from '../../composables/useApi.js';
 import AppButton from '../ui/AppButton.vue';
 import { sprintEndpoint, type ExportColumn } from './sprints.js';
 
 /**
- * "Copy for Confluence": puts the meeting report on the clipboard as an HTML table, in the order
- * of the screen. Pasted in a Confluence page (Cloud or Data Center), it
- * becomes a native table. Plain text targets get the same table, tab-separated.
+ * "Copy for Confluence": puts the meeting report on the clipboard as an HTML table, sorted on
+ * `sort`, or in the report's default order when `sort` is null (the reports listing). Pasted in
+ * a Confluence page (Cloud or Data Center), it becomes a native table. Plain text targets get the
+ * same table, tab-separated.
  */
-const props = defineProps<{
-  number: number;
-  sort: { column: ExportColumn; descending: boolean } | null;
-  disabled?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    number: number;
+    sort: { column: ExportColumn; descending: boolean } | null;
+    /**
+     * Why the button cannot copy: disables it, and describes it to screen readers. Either the
+     * reason itself, which the button carries, or the id of an element of the screen that already
+     * says it, so that a list of buttons does not repeat it.
+     */
+    disabledReason?: string | { describedBy: string } | undefined;
+    /** The button's accessible name, when several buttons share a screen. */
+    label?: string | undefined;
+    /** False once another button has copied since: the clipboard no longer holds this copy. */
+    current?: boolean;
+    /** The message under the button, wrapped, so that a table cell keeps its width. */
+    stacked?: boolean;
+  }>(),
+  {
+    disabledReason: undefined,
+    label: undefined,
+    current: true,
+    stacked: false,
+  },
+);
+
+/** `copied`: the clipboard now holds this report. */
+const emit = defineEmits<{ copied: [] }>();
 
 const { send, loading } = useApi();
 const status = ref<'idle' | 'copied' | 'failed'>('idle');
 const failure = ref('');
+const reasonId = useId();
 
 watch(
   () => [props.number, props.sort],
   () => {
     status.value = 'idle';
+  },
+);
+// Another button copied since: "Copied" no longer tells what the clipboard holds. A failure still
+// tells why this copy did not happen, so it stays.
+watch(
+  () => props.current,
+  (current) => {
+    if (!current && status.value === 'copied') status.value = 'idle';
   },
 );
 
@@ -75,6 +107,7 @@ async function copy(): Promise<void> {
       }),
     ]);
     status.value = 'copied';
+    emit('copied');
   } catch (error) {
     const apiError = await html.then(
       () => null,
@@ -91,10 +124,16 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <span class="inline-flex items-center gap-2">
+  <span
+    class="inline-flex"
+    :class="stacked ? 'flex-col-reverse items-end gap-1' : 'items-center gap-2'"
+  >
     <span
       class="text-xs"
-      :class="status === 'failed' ? 'text-danger-text' : 'text-success-text'"
+      :class="[
+        status === 'failed' ? 'text-danger-text' : 'text-success-text',
+        stacked ? 'max-w-48 text-right' : '',
+      ]"
       role="status"
       data-testid="confluence-status"
     >
@@ -105,10 +144,21 @@ async function copy(): Promise<void> {
       size="sm"
       class="whitespace-nowrap"
       icon="copy"
-      :disabled="disabled || loading"
+      :disabled="disabledReason !== undefined || loading"
+      :aria-label="label"
+      :aria-describedby="
+        disabledReason === undefined
+          ? undefined
+          : typeof disabledReason === 'string'
+            ? reasonId
+            : disabledReason.describedBy
+      "
       data-testid="confluence-copy"
       @click="copy"
       >Copy for Confluence</AppButton
     >
+    <span v-if="typeof disabledReason === 'string'" :id="reasonId" class="sr-only">{{
+      disabledReason
+    }}</span>
   </span>
 </template>

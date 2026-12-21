@@ -1,8 +1,8 @@
 import type { InferRequestType, InferResponseType } from 'hono/client';
 import type { LocationQuery } from 'vue-router';
 import type { ApiClient } from '../../api.js';
-import type { RepoRef } from '../repositories/repositories.js';
-import { STATUS_LABELS, STATUS_TONES, type TaskStatus } from '../task/task.js';
+import { repoHostPath, type RepoRef } from '../repositories/repositories.js';
+import { STATUS_LABELS, STATUS_TONES, TASK_STATUSES, type TaskStatus } from '../task/task.js';
 import type { PillTone } from '../ui/pill.js';
 
 type SprintEndpoint = ApiClient['api']['sprints'][':number{[1-9][0-9]*}'];
@@ -17,7 +17,6 @@ export type SprintRepoWarning = SprintListBody['repoWarnings'][number];
 /** Body of `GET /api/sprints/:number/report`. */
 export type ReportBody = InferResponseType<SprintEndpoint['report']['$get'], 200>;
 export type ReportRow = ReportBody['rows'][number];
-export type ReportWarning = ReportBody['warnings'][number];
 export type RelevantComment = ReportRow['comments'][number];
 export type SprintTaskStatus = ReportRow['statusAtStart'];
 
@@ -28,7 +27,6 @@ export type ExportColumn = NonNullable<
 
 /** Body of `GET /api/sprints/:number/consistency`. */
 export type ConsistencyBody = InferResponseType<SprintEndpoint['consistency']['$get'], 200>;
-export type SprintMismatch = ConsistencyBody['mismatches'][number];
 
 /** The endpoints of one sprint in the typed client. */
 export function sprintEndpoint(api: ApiClient): SprintEndpoint {
@@ -63,6 +61,24 @@ export function statusLabel(status: SprintTaskStatus | null): string {
   return status === null ? '-' : STATUS_LABELS[status];
 }
 
+/**
+ * The assignee of a report row as shown: the login, `Unassigned` when there is none, `-` when the
+ * issue could not be read (nobody knows who has it).
+ */
+export function assigneeLabel(row: Pick<ReportRow, 'assignee' | 'webUrl'>): string {
+  return row.webUrl === null ? '-' : (row.assignee ?? 'Unassigned');
+}
+
+/**
+ * Sort key of the assignee: the unreadable issues first, then the unassigned tasks, then the
+ * logins, so that `Unassigned` stays at one end. The export of `@kanbai/core` sorts the same way.
+ */
+export function assigneeSortKey(row: Pick<ReportRow, 'assignee' | 'webUrl'>): string {
+  if (row.webUrl === null) return '0';
+  // The space keeps the rank apart from a login that starts with a digit (numeric compare).
+  return row.assignee === null ? '1' : `2 ${row.assignee}`;
+}
+
 export function statusTone(status: SprintTaskStatus | null): PillTone {
   return status === null || status === 'not-planned' ? 'neutral' : STATUS_TONES[status];
 }
@@ -89,9 +105,12 @@ export const COMMENT_KINDS: Readonly<Record<RelevantComment['kind'], string>> = 
   abandoned: 'Abandoned',
 };
 
-/** `group/web#12`, the reference of a report row. */
-export function rowRef(row: Pick<ReportRow, 'ref'>): string {
-  return `${row.ref.repo.path}#${String(row.ref.number)}`;
+/** `group/web#12`, the short reference shown to the user: `path#number`. */
+export function shortRef(ref: {
+  readonly repo: { readonly path: string };
+  readonly number: number;
+}): string {
+  return `${ref.repo.path}#${String(ref.number)}`;
 }
 
 /**
@@ -99,17 +118,19 @@ export function rowRef(row: Pick<ReportRow, 'ref'>): string {
  * that two followed repositories sharing a path never make the task screen refuse it.
  */
 export function rowKey(row: Pick<ReportRow, 'ref'>): string {
-  return `${row.ref.repo.host}/${rowRef(row)}`;
+  return `${row.ref.repo.host}/${shortRef(row.ref)}`;
 }
+
+type RepoRow = { readonly ref: { readonly repo: Pick<RepoRef, 'host' | 'path'> } };
 
 /**
  * How the rows name their repository: its display name (`nameOf`), else the path, or
  * `host/path` for a path that two repositories of the rows share.
  */
 export function repoNamer(
-  rows: readonly Pick<ReportRow, 'ref'>[],
+  rows: readonly RepoRow[],
   nameOf: (repo: Pick<RepoRef, 'host' | 'path'>) => string | null = () => null,
-): (row: Pick<ReportRow, 'ref'>) => string {
+): (row: RepoRow) => string {
   const hosts = new Map<string, Set<string>>();
   for (const { ref } of rows) {
     const set = hosts.get(ref.repo.path) ?? new Set<string>();
@@ -118,11 +139,8 @@ export function repoNamer(
   }
   return ({ ref }) =>
     nameOf(ref.repo) ??
-    ((hosts.get(ref.repo.path)?.size ?? 0) > 1 ? repoFilterValue(ref.repo) : ref.repo.path);
+    ((hosts.get(ref.repo.path)?.size ?? 0) > 1 ? repoHostPath(ref.repo) : ref.repo.path);
 }
-
-/** Story points totals of a sprint, as `GET /api/sprints?totals=true` gives them. */
-export type SprintTotals = NonNullable<Sprint['totals']>;
 
 // ---------------------------------------------------------------------------------------------
 // Filters
@@ -142,14 +160,9 @@ export interface ReportFilters {
 
 export type ReportFilterKey = keyof ReportFilters;
 
-export const REPORT_FILTER_KEYS: readonly ReportFilterKey[] = [
-  'repo',
-  'type',
-  'assignee',
-  'status',
-];
+const REPORT_FILTER_KEYS: readonly ReportFilterKey[] = ['repo', 'type', 'assignee', 'status'];
 
-export const REPORT_STATUSES: readonly TaskStatus[] = ['todo', 'in-progress', 'done', 'abandoned'];
+export const REPORT_STATUSES: readonly TaskStatus[] = TASK_STATUSES;
 
 function single(value: LocationQuery[string] | undefined): string | undefined {
   const first = Array.isArray(value) ? value[0] : value;
@@ -169,10 +182,8 @@ export function reportFiltersFromQuery(query: LocationQuery): ReportFilters {
   if (type !== undefined) filters.type = type;
   const assignee = single(query['assignee']);
   if (assignee !== undefined) filters.assignee = assignee;
-  const status = single(query['status']);
-  if (status !== undefined && (REPORT_STATUSES as readonly string[]).includes(status)) {
-    filters.status = status as TaskStatus;
-  }
+  const status = REPORT_STATUSES.find((candidate) => candidate === single(query['status']));
+  if (status !== undefined) filters.status = status;
   return filters;
 }
 
@@ -188,11 +199,6 @@ export function reportFiltersToQuery(filters: ReportFilters): Record<string, str
 
 export function hasReportFilters(filters: ReportFilters): boolean {
   return REPORT_FILTER_KEYS.some((key) => filters[key] !== undefined);
-}
-
-/** `host/path`, the value of the repository filter. */
-export function repoFilterValue(repo: Pick<RepoRef, 'host' | 'path'>): string {
-  return `${repo.host}/${repo.path}`;
 }
 
 /** The warnings, each message once: the report and the consistency check repeat some. */

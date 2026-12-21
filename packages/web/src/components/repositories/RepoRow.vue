@@ -10,7 +10,7 @@ import AppPill, { type PillTone } from '../ui/AppPill.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import MissingRulesDialog from './MissingRulesDialog.vue';
 import RulesErrorList from './RulesErrorList.vue';
-import { FORGE_NAMES, repoName, repoUrl, type FollowedRepository } from './repositories.js';
+import { FORGE_NAMES, repoHostPath, repoUrl, type FollowedRepository } from './repositories.js';
 
 /**
  * One followed repository: forge, link, display name, state of its rules, and Unfollow. The
@@ -35,7 +35,7 @@ const STATUSES: Record<FollowedRepository['rules']['status'], { label: string; t
   unreachable: { label: 'Unreachable', tone: 'danger' },
 };
 
-const name = computed(() => repoName(props.item.repo));
+const name = computed(() => repoHostPath(props.item.repo));
 const status = computed(() => STATUSES[props.item.rules.status]);
 const types = computed(() =>
   props.item.rules.status === 'ok' ? Object.keys(props.item.rules.rules.types) : [],

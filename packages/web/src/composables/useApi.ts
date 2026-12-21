@@ -1,4 +1,12 @@
-import { computed, inject, ref, shallowRef, type App, type InjectionKey } from 'vue';
+import {
+  computed,
+  inject,
+  ref,
+  shallowRef,
+  type App,
+  type InjectionKey,
+  type ShallowRef,
+} from 'vue';
 import { ApiError, createApiClient, type ApiClient, type ResponseLike } from '../api.js';
 
 /** Injection key of the API client. Tests provide a client with their own `fetch`. */
@@ -57,4 +65,41 @@ export function useApi() {
   }
 
   return { api, call, send, loading: computed(() => pending.value > 0), error };
+}
+
+/**
+ * Shared state loaded once per `ApiClient` (the app has one; each test has its own, so tests stay
+ * apart). A failed load resets the flag so the next caller tries again.
+ */
+export function createClientCache<T, Body>(
+  initial: () => T,
+  request: (api: ApiClient) => Promise<ApiResponse<Body>>,
+  extract: (body: Body) => T,
+): () => ShallowRef<T> {
+  interface Entry {
+    readonly value: ShallowRef<T>;
+    loaded: boolean;
+  }
+  const states = new WeakMap<ApiClient, Entry>();
+
+  return () => {
+    const { api, call } = useApi();
+    let state = states.get(api);
+    if (state === undefined) {
+      state = { value: shallowRef(initial()), loaded: false };
+      states.set(api, state);
+    }
+    if (!state.loaded) {
+      state.loaded = true;
+      const target = state;
+      void call(request).then((body) => {
+        if (body === undefined) {
+          target.loaded = false;
+          return;
+        }
+        target.value.value = extract(body);
+      });
+    }
+    return state.value;
+  };
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { renderMarkdown } from '@kanbai/markdown';
 import { computed } from 'vue';
 import { isBlank } from '../../markdown/dod.js';
-import { renderMarkdown } from '../../markdown/render.js';
 
 /**
  * Markdown from the forge (description, comment), rendered and sanitized. `baseUrl` is the web URL

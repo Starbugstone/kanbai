@@ -3,25 +3,26 @@ import { computed, ref, useId, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { ApiError, type ApiClient } from '../../api.js';
 import { useApi, type ApiResponse } from '../../composables/useApi.js';
-import { createWriteQueue, useOptimisticField } from '../../composables/useOptimisticField.js';
 import AppIcon from '../ui/AppIcon.vue';
 import AppPill from '../ui/AppPill.vue';
 import { PILL_CHEVRON, PILL_SELECT, PILL_TONES } from '../ui/pill.js';
 import SaveStatus from '../ui/SaveStatus.vue';
 import { inActiveSprint as inActive } from './sprint-actions.js';
-import type { TaskBody } from '../task/task.js';
+import { taskPath, type TaskBody } from '../task/task.js';
+import TypePillSelect from '../task/TypePillSelect.vue';
+import { useTaskFieldWrites } from '../task/useTaskFieldWrites.js';
+import { isInteractiveTarget } from '../ui/dom.js';
 import UserAvatar from '../ui/UserAvatar.vue';
 import {
   PRIORITIES,
-  parseStoryPoints,
   priorityOf,
-  repoKey,
+  ROW_STRIPES,
   rowState,
-  taskParam,
-  taskRoute,
   type BacklogItem,
   type Priority,
 } from './backlog.js';
+import { parseStoryPoints } from '@kanbai/sprint-planning';
+import { repoHostPath } from '../repositories/repositories.js';
 
 /**
  * One task of the backlog (v1 `BacklogView` row, without drag and drop). The whole card opens
@@ -73,14 +74,6 @@ const { send } = useApi();
 
 const state = computed(() => rowState(props.item));
 
-const STRIPES: Record<ReturnType<typeof rowState>['state'], string> = {
-  blocked: 'bg-danger',
-  attention: 'bg-warning',
-  'in-progress': 'bg-accent',
-  ready: 'bg-success',
-  none: 'bg-transparent',
-};
-
 async function write(request: (api: ApiClient) => Promise<ApiResponse<TaskBody>>): Promise<void> {
   let result;
   try {
@@ -93,51 +86,7 @@ async function write(request: (api: ApiClient) => Promise<ApiResponse<TaskBody>>
 }
 
 // The fields of the row write one after the other, so that the forge ends with the last values.
-const queue = createWriteQueue();
-
-const priority = useOptimisticField(
-  () => props.item.priority,
-  (value: Priority) =>
-    write((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].priority.$put({
-        param: taskParam(props.item),
-        json: { priority: value },
-      }),
-    ),
-  { queue },
-);
-
-const type = useOptimisticField(
-  () => props.item.type,
-  (value: string | null) =>
-    write((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}'].type.$put({
-        param: taskParam(props.item),
-        json: { type: value ?? '' },
-      }),
-    ),
-  { queue },
-);
-
-const points = useOptimisticField(
-  () => props.item.estimate,
-  (value: number | null) =>
-    write((api) =>
-      api.api.tasks[':host'][':path{.+}'][':number{[1-9][0-9]*}']['story-points'].$put({
-        param: taskParam(props.item),
-        json: { storyPoints: value },
-      }),
-    ),
-  { queue },
-);
-
-/** The repository's types, plus the task's own when `.kanbai.yaml` does not list it. */
-const typeOptions = computed(() => {
-  const current = type.value.value;
-  return current === null || props.types.includes(current)
-    ? props.types
-    : [...props.types, current];
-});
+const { priority, type, storyPoints: points } = useTaskFieldWrites(() => props.item, write);
 
 const pointsText = ref('');
 watch(
@@ -149,7 +98,7 @@ const pointsInvalid = ref(false);
 
 function commitPoints(): void {
   const parsed = parseStoryPoints(pointsText.value);
-  if (parsed === null) {
+  if (parsed === undefined || (parsed !== null && parsed < 0)) {
     pointsInvalid.value = true;
     emit(
       'failed',
@@ -159,7 +108,7 @@ function commitPoints(): void {
     setTimeout(() => (pointsInvalid.value = false), 2000);
     return;
   }
-  void points.set(parsed ?? null);
+  void points.set(parsed);
 }
 
 /**
@@ -167,32 +116,33 @@ function commitPoints(): void {
  * (the browser menu).
  */
 function onContextMenu(event: MouseEvent): void {
-  const target = event.target as Element | null;
+  const target = event.target instanceof Element ? event.target : null;
   if (event.shiftKey || target?.closest('input, select, textarea') != null) return;
   event.preventDefault();
   emit('menu', { x: event.clientX, y: event.clientY }, menuButton.value);
 }
 
 function onMenuButton(event: MouseEvent): void {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  if (!(event.currentTarget instanceof Element)) return;
+  const rect = event.currentTarget.getBoundingClientRect();
   emit('menu', { x: rect.left, y: rect.bottom + 4 }, menuButton.value);
 }
 
-const onSelect = (event: Event): string => (event.target as HTMLSelectElement).value;
+const onSelect = (event: Event): string =>
+  event.target instanceof HTMLSelectElement ? event.target.value : '';
 
 /**
  * A click on the card opens the task, or ticks it while a sprint is planned, unless it lands on a
  * control or ends a text selection.
  */
 function onRowClick(event: MouseEvent): void {
-  const target = event.target as Element | null;
-  if (target?.closest('a, button, input, select, textarea, label') != null) return;
+  if (isInteractiveTarget(event)) return;
   if ((window.getSelection()?.toString() ?? '') !== '') return;
   if (props.selection !== undefined) {
     if (!selectDisabled.value) emit('toggle', !props.selection.selected);
     return;
   }
-  const route = taskRoute(props.item.ref);
+  const route = taskPath(props.item.ref);
   if (event.metaKey || event.ctrlKey) {
     window.open(router.resolve(route).href, '_blank', 'noopener');
     return;
@@ -218,7 +168,7 @@ function onRowClick(event: MouseEvent): void {
   >
     <span
       class="absolute inset-y-0 left-0 w-1"
-      :class="STRIPES[state.state]"
+      :class="ROW_STRIPES[state.state]"
       :title="state.label"
       aria-hidden="true"
       data-testid="row-state"
@@ -280,7 +230,7 @@ function onRowClick(event: MouseEvent): void {
 
     <div class="flex min-w-48 flex-1 flex-col">
       <RouterLink
-        :to="taskRoute(item.ref)"
+        :to="taskPath(item.ref)"
         :target="selection === undefined ? undefined : '_blank'"
         :rel="selection === undefined ? undefined : 'noopener'"
         class="truncate font-semibold text-text no-underline hover:underline"
@@ -289,7 +239,7 @@ function onRowClick(event: MouseEvent): void {
       >
       <span class="flex flex-wrap items-center gap-x-1.5 text-[11px] text-text-muted">
         <span
-          ><span data-testid="row-repo">{{ repoName ?? repoKey(item.repo) }}</span
+          ><span data-testid="row-repo">{{ repoName ?? repoHostPath(item.repo) }}</span
           ><span data-testid="row-number"> #{{ item.number }}</span></span
         >
         <AppPill v-if="inActiveSprint" tone="blue" data-testid="row-sprint">{{
@@ -305,23 +255,13 @@ function onRowClick(event: MouseEvent): void {
       class="ml-auto flex flex-wrap items-center justify-end gap-3 max-sm:ml-0 max-sm:w-full max-sm:justify-start"
     >
       <span class="flex items-center gap-1 sm:min-w-44 sm:justify-end">
-        <span class="group relative inline-flex items-center">
-          <select
-            :value="type.value.value ?? ''"
-            :aria-label="`Type of ${item.ref}`"
-            :disabled="typeOptions.length === 0"
-            :title="typeOptions.length === 0 ? 'The rules of this repository cannot be read.' : ''"
-            :class="[PILL_SELECT, PILL_TONES[type.value.value === null ? 'neutral' : 'violet']]"
-            data-testid="row-type"
-            @change="type.set(onSelect($event))"
-          >
-            <option v-if="type.value.value === null" value="" disabled>No type</option>
-            <option v-for="key in typeOptions" :key="key" :value="key">
-              {{ key }}{{ types.includes(key) ? '' : ' (unknown)' }}
-            </option>
-          </select>
-          <AppIcon name="chevron" :size="10" :class="PILL_CHEVRON" />
-        </span>
+        <TypePillSelect
+          :value="type.value.value"
+          :types="types"
+          :aria-label="`Type of ${item.ref}`"
+          data-testid="row-type"
+          @change="type.set"
+        />
         <SaveStatus :state="type.state.value" class="w-3" data-testid="row-type-status" />
       </span>
 

@@ -1,5 +1,5 @@
 import type { RepoRef } from '../domain/types.js';
-import type { Refusal } from './common.js';
+import { normalizeRepoPath, type Refusal } from './common.js';
 
 /** A repository filter that names no repository: empty, or only slashes and spaces. */
 export type InvalidRepoFilterRefusal = Refusal<'invalid-repo', null>;
@@ -26,7 +26,7 @@ export type RepoFilterResult = { readonly ok: true; readonly repo: RepoRef } | R
  */
 export function resolveRepoFilter(input: string, followed: readonly RepoRef[]): RepoFilterResult {
   const given = input.trim();
-  const wanted = normalize(given);
+  const wanted = normalizeRepoPath(given).toLowerCase();
   if (wanted === '') {
     return {
       ok: false,
@@ -35,9 +35,13 @@ export function resolveRepoFilter(input: string, followed: readonly RepoRef[]): 
       details: null,
     };
   }
-  const byHost = followed.filter((repo) => normalize(`${repo.host}/${repo.path}`) === wanted);
+  const byHost = followed.filter(
+    (repo) => normalizeRepoPath(`${repo.host}/${repo.path}`).toLowerCase() === wanted,
+  );
   const matches =
-    byHost.length > 0 ? byHost : followed.filter((repo) => normalize(repo.path) === wanted);
+    byHost.length > 0
+      ? byHost
+      : followed.filter((repo) => normalizeRepoPath(repo.path).toLowerCase() === wanted);
   const [first, ...others] = matches;
   if (first === undefined) {
     return {
@@ -57,11 +61,4 @@ export function resolveRepoFilter(input: string, followed: readonly RepoRef[]): 
     };
   }
   return { ok: true, repo: first };
-}
-
-function normalize(text: string): string {
-  return text
-    .trim()
-    .replace(/^\/+|\/+$/g, '')
-    .toLowerCase();
 }

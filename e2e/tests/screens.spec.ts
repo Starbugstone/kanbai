@@ -302,6 +302,27 @@ test.describe('closed sprints', () => {
     expect(lines[1]).toContain('Fix the session timeout');
     expect(lines[2]).toContain('Export invoices as CSV');
   });
+
+  test('the sprint list copies the meeting report of a row for Confluence', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/reports');
+    const sprint2 = page.getByTestId('sprint-row-2');
+    await sprint2.getByTestId('confluence-copy').click();
+    await expect(sprint2.getByTestId('confluence-status')).toHaveText(
+      'Copied: paste it in a Confluence page.',
+    );
+    await expect(page.getByTestId('sprint-row-1').getByTestId('confluence-status')).toHaveText('');
+    const html = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      return item === undefined ? '' : (await item.getType('text/html')).text();
+    });
+    expect(html).toContain('<table');
+    expect(html).toContain('Fix the session timeout');
+    expect(html).toContain('Export invoices as CSV');
+  });
 });
 
 test.describe('reviews on GitLab', () => {

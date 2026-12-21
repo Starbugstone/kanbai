@@ -31,11 +31,17 @@ import {
   errorMessage,
   readStatusEvents,
   sameRepo,
-  type Refusal,
+  type Limiter,
   type RepoWarning,
 } from './common.js';
 import { findSprintMilestone } from './sprint-history.js';
-import { sprintMilestoneTitle, type ClosingSprintsRead, type SprintState } from './sprint-model.js';
+import {
+  findSprint,
+  sprintMilestoneTitle,
+  type SprintContext,
+  type SprintNotFoundRefusal,
+  type SprintState,
+} from './sprint-model.js';
 
 // ---------------------------------------------------------------------------------------------
 // Types
@@ -91,7 +97,7 @@ export type TimeReportResult =
       readonly warnings: readonly TimeReportWarning[];
       readonly repoWarnings: readonly RepoWarning[];
     }
-  | Refusal<'sprint-not-found', { readonly sprint: number }>;
+  | SprintNotFoundRefusal;
 
 // ---------------------------------------------------------------------------------------------
 // Computation
@@ -106,6 +112,29 @@ export interface SprintTimeInput {
    * which the client keeps only a short while. Read with the label events when left out.
    */
   readonly statusEvents?: readonly ForgeStatusEvent[];
+}
+
+/**
+ * The comments and native status events of each issue of `repo`, read together under `limit`:
+ * what `computeSprintTime` and `sprintStartOf` need, in the order of `issues`.
+ */
+export function readSprintTimeInputs(
+  client: ForgeClient,
+  repo: RepoRef,
+  issues: readonly IssueSnapshot[],
+  limit: Limiter,
+): Promise<SprintTimeInput[]> {
+  return Promise.all(
+    issues.map((issue) =>
+      limit(async () => {
+        const [comments, statusEvents] = await Promise.all([
+          client.listComments(repo.path, issue.number),
+          readStatusEvents(client, repo.path, issue),
+        ]);
+        return { ref: { repo, number: issue.number }, issue, comments, statusEvents };
+      }),
+    ),
+  );
 }
 
 /**
@@ -139,7 +168,7 @@ export function sprintStartOf(
  * Time a task counts in the sprint from: the sprint start, or the closing comment of an earlier
  * sprint posted on the task after it, so that no time counts in two sprints.
  */
-export function taskTimeFrom(
+function taskTimeFrom(
   comments: readonly ForgeComment[],
   sprint: number,
   team: string | null,
@@ -167,7 +196,7 @@ export async function computeSprintTime(
   sprintStart: string | null,
   read: {
     readonly clientOf: (repo: RepoRef) => ForgeClient;
-    readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
+    readonly limit: Limiter;
     readonly now: string;
     /** IANA time zone of the working hours, the system one when left out. */
     readonly timeZone?: string | undefined;
@@ -204,7 +233,7 @@ export async function computeSprintTime(
 }
 
 /** Tracked hours per assignee, most tracked first, the tasks without assignee last. */
-export function usersOf(
+function usersOf(
   tasks: readonly Pick<SprintTimeTask, 'assignee' | 'trackedHours'>[],
 ): SprintTimeUser[] {
   const byLogin = new Map<string, { login: string | null; trackedHours: number }>();
@@ -226,15 +255,12 @@ export function usersOf(
 }
 
 /** Case-insensitive key of a login, as the forges compare them; `''` for no assignee. */
-export function loginKey(login: string | null): string {
+function loginKey(login: string | null): string {
   return login === null ? '' : login.toLowerCase();
 }
 
 /** Tracked hours per repository and type, in the order of `repos`, then by type (none last). */
-export function groupsOf(
-  tasks: readonly SprintTimeTask[],
-  repos: readonly RepoRef[],
-): SprintTimeGroup[] {
+function groupsOf(tasks: readonly SprintTimeTask[], repos: readonly RepoRef[]): SprintTimeGroup[] {
   const groups: { repo: RepoRef; type: string | null; tracked: number }[] = [];
   for (const task of tasks) {
     if (!(task.trackedHours > 0)) continue;
@@ -268,16 +294,10 @@ export function groupsOf(
 // ---------------------------------------------------------------------------------------------
 // Service part
 
-export interface SprintTimeContext {
-  /** Reads the sprints, reporting unreadable repositories as warnings. */
-  readonly readSprints: () => Promise<ClosingSprintsRead>;
-  readonly clientOf: (repo: RepoRef) => ForgeClient;
-  readonly limit: <T>(task: () => Promise<T>) => Promise<T>;
-  /** Current time, ISO 8601. */
-  readonly now: () => string;
-  /** IANA time zone of the working hours, the system one when left out. */
-  readonly timeZone?: string | undefined;
-}
+export type SprintTimeContext = Pick<
+  SprintContext,
+  'readSprints' | 'clientOf' | 'limit' | 'now' | 'timeZone'
+>;
 
 export interface SprintTimeReports {
   /**
@@ -305,17 +325,7 @@ export function createSprintTimeReports(context: SprintTimeContext): SprintTimeR
         const client = clientOf(repo);
         try {
           const issues = await client.listIssuesByMilestone(repo.path, title);
-          return await Promise.all(
-            issues.map((issue) =>
-              limit(async () => {
-                const [comments, statusEvents] = await Promise.all([
-                  client.listComments(repo.path, issue.number),
-                  readStatusEvents(client, repo.path, issue),
-                ]);
-                return { ref: { repo, number: issue.number }, issue, comments, statusEvents };
-              }),
-            ),
-          );
+          return await readSprintTimeInputs(client, repo, issues, limit);
         } catch (error) {
           repoWarnings.push(unreachable(repo, title, error));
           return [];
@@ -345,15 +355,9 @@ export function createSprintTimeReports(context: SprintTimeContext): SprintTimeR
   return {
     async timeReport(number) {
       const read = await context.readSprints();
-      const sprint = read.sprints.find((candidate) => candidate.number === number);
-      if (sprint === undefined) {
-        return {
-          ok: false,
-          code: 'sprint-not-found',
-          message: `No followed repository has a ${sprintMilestoneTitle(number, read.team)} milestone.`,
-          details: { sprint: number },
-        };
-      }
+      const found = findSprint(read, number);
+      if (!found.ok) return found;
+      const { sprint } = found;
       const { team } = sprint;
       const repos = sprint.repos.map(({ repo }) => repo);
       const repoWarnings = [...read.repoWarnings];
@@ -365,60 +369,53 @@ export function createSprintTimeReports(context: SprintTimeContext): SprintTimeR
               repos.findIndex((repo) => sameRepo(repo, b.ref.repo)) || a.ref.number - b.ref.number,
         );
 
-      if (sprint.state !== 'closed') {
-        const tasks = ordered(await live(repos, number, team, sprint.startedOn, repoWarnings));
-        return {
-          ok: true,
-          sprint: number,
-          team,
-          state: sprint.state,
-          source: 'live',
-          users: usersOf(tasks),
-          groups: groupsOf(tasks, repos),
-          tasks: tasks.filter((task) => task.trackedHours > 0),
-          warnings,
-          repoWarnings,
-        };
-      }
+      /** The time section of each milestone of the closed sprint. */
+      const closedTasks = (): SprintTimeTask[] => {
+        const tasks: SprintTimeTask[] = [];
+        for (const { repo } of sprint.repos) {
+          const milestone: ForgeMilestone | undefined = findSprintMilestone(
+            read.milestones,
+            repo,
+            number,
+            team,
+          );
+          if (milestone === undefined) continue;
+          const time = parseMilestoneDescription(milestone.description).time;
+          if (time === undefined || !inSprint(time, number, team)) {
+            warnings.push({
+              code: 'missing-time',
+              repo,
+              message: `The ${sprint.name} milestone of ${describeRepo(repo)} has no KanbAI time section: it was closed without time tracking.`,
+            });
+            continue;
+          }
+          if (time.kind === 'corrupted') {
+            warnings.push({
+              code: 'corrupted-time',
+              repo,
+              message: `The time section in the ${sprint.name} milestone of ${describeRepo(repo)} was edited and cannot be read.`,
+            });
+            continue;
+          }
+          tasks.push(...time.tasks.map((task) => closedTask(repo, task)));
+        }
+        return tasks;
+      };
 
-      const tasks: SprintTimeTask[] = [];
-      for (const { repo } of sprint.repos) {
-        const milestone: ForgeMilestone | undefined = findSprintMilestone(
-          read.milestones,
-          repo,
-          number,
-          team,
-        );
-        if (milestone === undefined) continue;
-        const time = parseMilestoneDescription(milestone.description).time;
-        if (time === undefined || !inSprint(time, number, team)) {
-          warnings.push({
-            code: 'missing-time',
-            repo,
-            message: `The ${sprint.name} milestone of ${describeRepo(repo)} has no KanbAI time section: it was closed without time tracking.`,
-          });
-          continue;
-        }
-        if (time.kind === 'corrupted') {
-          warnings.push({
-            code: 'corrupted-time',
-            repo,
-            message: `The time section in the ${sprint.name} milestone of ${describeRepo(repo)} was edited and cannot be read.`,
-          });
-          continue;
-        }
-        tasks.push(...time.tasks.map((task) => closedTask(repo, task)));
-      }
-      ordered(tasks);
+      const closed = sprint.state === 'closed';
+      const tasks = ordered(
+        closed ? closedTasks() : await live(repos, number, team, sprint.startedOn, repoWarnings),
+      );
       return {
         ok: true,
         sprint: number,
         team,
         state: sprint.state,
-        source: 'closing',
+        source: closed ? 'closing' : 'live',
         users: usersOf(tasks),
         groups: groupsOf(tasks, repos),
-        tasks,
+        // Live, only the tasks tracked so far; closed, every task the time section lists.
+        tasks: closed ? tasks : tasks.filter((task) => task.trackedHours > 0),
         warnings,
         repoWarnings,
       };

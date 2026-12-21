@@ -157,12 +157,14 @@ function scanBlocks(lines: readonly string[]): BlockScan {
   return { kinds, closingLine: open === null ? null : open.indent + open.fence };
 }
 
+const toLines = (text: string): string[] => text.replace(/\r\n?/g, '\n').split('\n');
+
 /**
  * `text` with the code block or HTML comment it leaves open at the end closed, so that text added
  * after it is not swallowed by the block.
  */
 export function closeOpenBlock(text: string): string {
-  const { closingLine } = scanBlocks(text.replace(/\r\n?/g, '\n').split('\n'));
+  const { closingLine } = scanBlocks(toLines(text));
   return closingLine === null ? text : `${text}\n${closingLine}`;
 }
 
@@ -175,19 +177,27 @@ function sectionText(lines: readonly string[]): string {
 }
 
 /**
- * Text of the Description section: without surrounding blank lines, a code block or HTML comment
- * left open closed, and each `## ` heading outside code blocks and comments turned into `### `,
- * so that the description stays a single section when read back.
+ * Demotes `## ` headings matching `shouldDemote` outside code blocks and HTML comments into
+ * `### `, closes any block left open at the end, and strips surrounding blank lines.
  */
-function formatDescription(description: string): string {
-  const lines = description.replace(/\r\n?/g, '\n').split('\n');
+function demoteSectionHeadings(
+  description: string,
+  shouldDemote: (headingText: string) => boolean,
+): string {
+  const lines = toLines(description);
   const { kinds, closingLine } = scanBlocks(lines);
-  const demoted = lines.map((line, index) =>
-    kinds[index] === 'text' && HEADING_LINE.test(line)
+  const demoted = lines.map((line, index) => {
+    const heading = kinds[index] === 'text' ? HEADING_LINE.exec(line) : null;
+    return heading !== null && shouldDemote((heading[1] ?? '').trim().toLowerCase())
       ? line.replace(/^( {0,3})##/, '$1###')
-      : line,
-  );
+      : line;
+  });
   return sectionText(closingLine === null ? demoted : [...demoted, closingLine]);
+}
+
+/** Description written under `## Description`: every `## ` heading becomes `### `. */
+function formatDescription(description: string): string {
+  return demoteSectionHeadings(description, () => true);
 }
 
 /** Checkbox lines of the Definition of Done: blank entries left out, `- [ ] ` added when missing. */
@@ -278,8 +288,6 @@ function splitIssueBody(body: string): SplitBody {
   return { preamble, sections, hasMarker };
 }
 
-const toLines = (text: string): string[] => text.replace(/\r\n?/g, '\n').split('\n');
-
 /**
  * Lines of a body that has no `## Description` section, without its Definition of Done section:
  * the description. Other `## ` sections are part of it, with their headings.
@@ -301,25 +309,13 @@ function hasLevel2Heading(text: string): boolean {
   return lines.some((line, index) => kinds[index] === 'text' && HEADING_LINE.test(line));
 }
 
-/**
- * A description written back without a `## Description` heading: `## ` headings stay as written,
- * except `## Description` and `## Definition of Done`, which become `### ` so that they do not
- * take the place of the real sections when the body is read back. A code block or HTML comment
- * left open is closed.
- */
+const RESERVED_HEADINGS = [DESCRIPTION_HEADING, DEFINITION_OF_DONE_HEADING].map((heading) =>
+  heading.slice(3).toLowerCase(),
+);
+
+/** Description written without `## Description`: only reserved section headings become `### `. */
 function formatHeadlessDescription(description: string): string {
-  const lines = toLines(description);
-  const { kinds, closingLine } = scanBlocks(lines);
-  const reserved = [DESCRIPTION_HEADING, DEFINITION_OF_DONE_HEADING].map((heading) =>
-    heading.slice(3).toLowerCase(),
-  );
-  const demoted = lines.map((line, index) => {
-    const heading = kinds[index] === 'text' ? HEADING_LINE.exec(line) : null;
-    return heading !== null && reserved.includes((heading[1] ?? '').trim().toLowerCase())
-      ? line.replace(/^( {0,3})##/, '$1###')
-      : line;
-  });
-  return sectionText(closingLine === null ? demoted : [...demoted, closingLine]);
+  return demoteSectionHeadings(description, (heading) => RESERVED_HEADINGS.includes(heading));
 }
 
 const isHeading =

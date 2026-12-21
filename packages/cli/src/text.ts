@@ -1,5 +1,6 @@
 import {
   formatStoryPoints,
+  HOUR_MS,
   statusDisplayName,
   trackedMs,
   type BacklogItem,
@@ -8,6 +9,7 @@ import {
   type PendingReview,
   type RepoRef,
   type RepoWarning,
+  type StoryPoints,
   type TaskDetail,
 } from '@kanbai/core';
 
@@ -21,13 +23,14 @@ export function finishHint(number?: number): string {
   return `To finish a task, open a pull/merge request whose description contains "${closes}". Merging it closes the issue, which makes the task Done.`;
 }
 
-export function repoName(repo: RepoRef): string {
+/** `host/path`: the repository as the commands accept it, unlike the display name of the core. */
+export function repoHostPath(repo: RepoRef): string {
   return `${repo.host}/${repo.path}`;
 }
 
 export function formatWarnings(warnings: readonly RepoWarning[]): string {
   return warnings
-    .map((warning) => `warning: ${repoName(warning.repo)}: ${warning.message}\n`)
+    .map((warning) => `warning: ${repoHostPath(warning.repo)}: ${warning.message}\n`)
     .join('');
 }
 
@@ -47,9 +50,14 @@ export function formatRepoList(repos: readonly FollowedRepository[]): string {
             : rules.status === 'invalid-rules'
               ? `invalid .kanbai.yaml: ${rules.errors.join('; ')}`
               : `unreachable: ${rules.message}`;
-      return `${repoName(repo)}  ${repo.forge}  ${state}\n`;
+      return `${repoHostPath(repo)}  ${repo.forge}  ${state}\n`;
     })
     .join('');
+}
+
+/** Formats story points for text output (`3 SP`), or `-` when unset. */
+export function formatSp(value: StoryPoints | null): string {
+  return value === null ? '-' : `${formatStoryPoints(value)} SP`;
 }
 
 /** One line per task: reference, status, flags, type, priority, estimate, assignee, title. */
@@ -61,7 +69,7 @@ export function formatItems(items: readonly BacklogItem[]): string {
     flags(item),
     item.type ?? '-',
     item.priority,
-    item.estimate === null ? '-' : `${formatStoryPoints(item.estimate)} SP`,
+    formatSp(item.estimate),
     item.assignee === null ? '-' : `@${item.assignee.login}`,
     item.title,
   ]);
@@ -140,7 +148,7 @@ export function formatTask(task: TaskDetail): string {
     `type: ${task.type ?? '-'}`,
     ...(task.team === null ? [] : [`team: ${task.team}`]),
     `priority: ${task.priority}`,
-    `estimate: ${task.estimate === null ? '-' : `${formatStoryPoints(task.estimate)} SP`}`,
+    `estimate: ${formatSp(task.estimate)}`,
     ...(task.blocked ? ['blocked'] : []),
     ...(task.ready ? ['ready'] : []),
   ];
@@ -149,7 +157,7 @@ export function formatTask(task: TaskDetail): string {
   lines.push(`Milestone: ${task.milestone ?? '-'}`);
   const tracked = trackedMs(task.timeTracking.intervals, null, new Date().toISOString());
   lines.push(
-    `Time tracked: ${formatDuration(tracked / 3_600_000)}${task.timeTracking.running ? ' (running)' : ''}`,
+    `Time tracked: ${formatDuration(tracked / HOUR_MS)}${task.timeTracking.running ? ' (running)' : ''}`,
   );
   lines.push(
     task.ready

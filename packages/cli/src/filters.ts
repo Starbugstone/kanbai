@@ -6,11 +6,12 @@ import {
   type BacklogFilters,
   type ForgeProvider,
   type HostAssignee,
+  type KanbaiServices,
   type RepoRef,
 } from '@kanbai/core';
 import { UsageError } from './errors.js';
 import { resolveRepo } from './refs.js';
-import { repoName } from './text.js';
+import { repoHostPath } from './text.js';
 
 /*
  * Task filters of `kanbai backlog` and `kanbai sprint show`, the filters of the backlog screen and
@@ -41,7 +42,6 @@ export interface TaskFilterOptions {
   readonly unassigned?: boolean;
   readonly ready?: boolean;
   readonly blocked?: boolean;
-  readonly needsAttention?: boolean;
 }
 
 /** `--repo`, `--type`, `--untyped`, `--assignee`, `--unassigned`: the filters of the Kanban. */
@@ -54,12 +54,6 @@ export function addKanbanFilterOptions(command: Command): Command {
     .option('--unassigned', 'tasks assigned to nobody, besides the --assignee ones');
 }
 
-/** What `taskFilters` reads: the followed repositories, and the forges for `@me`. */
-export interface TaskFilterContext {
-  readonly followed: readonly RepoRef[];
-  readonly forgeProvider: ForgeProvider;
-}
-
 /**
  * The service filters of the options given. `--untyped` and `--unassigned` add "none" to the
  * values of their filter, like the "No type" and "Unassigned" choices of the web UI. Repositories
@@ -69,9 +63,9 @@ export interface TaskFilterContext {
  */
 export async function taskFilters(
   options: TaskFilterOptions,
-  context: TaskFilterContext,
+  svc: Pick<KanbaiServices, 'config' | 'forgeProvider'>,
 ): Promise<BacklogFilters> {
-  const { followed } = context;
+  const { repos: followed } = await svc.config.read();
   const filters: {
     -readonly [K in keyof BacklogFilters]: BacklogFilters[K];
   } = {};
@@ -79,7 +73,7 @@ export async function taskFilters(
     options.repo === undefined
       ? followed
       : options.repo.map((input) => resolveRepo(input, followed));
-  if (options.repo !== undefined) filters.repo = scope.map(repoName);
+  if (options.repo !== undefined) filters.repo = scope.map(repoHostPath);
   const types = [...(options.type ?? []), ...(options.untyped === true ? [null] : [])];
   if (types.length > 0) filters.type = types;
   if (options.priority !== undefined) {
@@ -89,13 +83,17 @@ export async function taskFilters(
     filters.status = oneOf(options.status, BACKLOG_STATUSES, '--status');
   }
   const assignees = [
-    ...(await assigneeLogins(options.assignee ?? [], scope, context, options.unassigned === true)),
+    ...(await assigneeLogins(
+      options.assignee ?? [],
+      scope,
+      svc.forgeProvider,
+      options.unassigned === true,
+    )),
     ...(options.unassigned === true ? [null] : []),
   ];
   if (assignees.length > 0) filters.assignee = assignees;
   if (options.ready !== undefined) filters.ready = [options.ready];
   if (options.blocked !== undefined) filters.blocked = [options.blocked];
-  if (options.needsAttention === true) filters.anomaliesOnly = true;
   return filters;
 }
 
@@ -110,7 +108,7 @@ export async function taskFilters(
 async function assigneeLogins(
   values: readonly string[],
   repos: readonly RepoRef[],
-  context: TaskFilterContext,
+  forgeProvider: ForgeProvider,
   othersAsked: boolean,
 ): Promise<(string | HostAssignee)[]> {
   const isMe = (value: string): boolean => value.toLowerCase() === '@me';
@@ -119,9 +117,7 @@ async function assigneeLogins(
   const hosts = new Map<string, RepoRef>();
   for (const repo of repos) hosts.set(repoKey({ ...repo, path: '' }), repo);
   const users = await Promise.allSettled(
-    [...hosts.values()].map((repo) =>
-      context.forgeProvider(repo.forge, repo.host).getCurrentUser(),
-    ),
+    [...hosts.values()].map((repo) => forgeProvider(repo.forge, repo.host).getCurrentUser()),
   );
   const me = [...hosts.values()].flatMap((repo, index): HostAssignee[] => {
     const user = users[index];
@@ -139,13 +135,14 @@ function oneOf<T extends string>(
   allowed: readonly T[],
   option: string,
 ): T[] {
-  for (const value of values) {
-    if (!(allowed as readonly string[]).includes(value)) {
+  const isAllowed = (value: string): value is T => (allowed as readonly string[]).includes(value);
+  return values.map((value) => {
+    if (!isAllowed(value)) {
       throw new UsageError(
         'usage',
         `${option} must be one of ${allowed.join(', ')}, not "${value}".`,
       );
     }
-  }
-  return values as T[];
+    return value;
+  });
 }

@@ -380,6 +380,30 @@ describe('BacklogView sprint planning', () => {
     expect(wrapper.get('[data-testid="planned-total"]').text()).toContain('3 SP');
   });
 
+  it('rounds the local planned SP total canonically when summing decimal values', async () => {
+    const items = [
+      task(12, { title: 'Fix the login', estimate: 1 }),
+      task(15, { title: 'Write the docs', type: 'documentation', estimate: null }),
+      task(16, { title: 'Add examples', type: 'documentation', estimate: null }),
+    ];
+    const { wrapper } = await mountView({ items });
+
+    await select(wrapper, 'acme/api#12');
+    await select(wrapper, 'acme/api#15');
+    await select(wrapper, 'acme/api#16');
+
+    // Keeping one entry invalid forces the panel to show the local sum instead of the preview.
+    await typePlanned(wrapper, 'acme/api#16', 'abc');
+    await typePlanned(wrapper, 'acme/api#12', '0.1');
+    await typePlanned(wrapper, 'acme/api#15', '0.2');
+    expect(wrapper.get('[data-testid="planned-total"]').text()).toBe('Total planned0.3 SP');
+
+    // `0.1234565` distinguishes `toFixed(6)` (`0.123456`) from `Math.round(x * 1e6) / 1e6` (`0.123457`).
+    await typePlanned(wrapper, 'acme/api#12', '0.1234565');
+    await typePlanned(wrapper, 'acme/api#15', '');
+    expect(wrapper.get('[data-testid="planned-total"]').text()).toBe('Total planned0.123456 SP');
+  });
+
   it('selects the tasks queued for the next sprint that can be selected', async () => {
     const items = ITEMS.map((item) =>
       item.number === 12 || item.number === 14 ? { ...item, nextSprint: true } : item,

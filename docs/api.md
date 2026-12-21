@@ -128,8 +128,30 @@ Later examples show `{ "task": { … }, "warnings": [] }` for that body.
 ### `GET /api/health`
 
 ```json
-{ "ok": true, "name": "KanbAI", "mode": "real" }
+{ "ok": true, "name": "KanbAI", "mode": "real", "pokerUrl": null }
 ```
+
+`pokerUrl` is the origin of the scrum poker room, or `null` when the server has none. `kanbai serve`
+has one only with both `KANBAI_POKER_URL` (an HTTP(S) URL without credentials) and a non-blank
+`POKER_HOST_KEY` (`poker: { url, key }` of `createApp`). Health never carries the key.
+
+Without a room, both poker routes below answer 404 `poker-not-configured`.
+
+### `POST /api/poker/launch`
+
+The local sidebar submits a form with no fields. The server answers 303 to
+`<room origin>/#launch=<ticket>`: a single-use facilitator ticket valid for 60 seconds,
+`<stamp>.<nonce>.<signature>`, the signature being the HMAC-SHA256 (base64url) of
+`<stamp>.<nonce>` with the key. `Cache-Control: no-store`. Keep redirect locations out of
+diagnostics.
+
+### `POST /api/poker/invite`
+
+For `kanbai poker join --local`, from this machine (local `Origin` required, like every write).
+Answers `{ "pokerUrl": "http://localhost:4343", "ticket": "…" }`: a single-use invitation ticket
+valid for 60 seconds, signed with `POKER_HOST_KEY` over a distinct `invite.` prefix, so the room
+trades it for the team invitation (`POST /api/invite` of the room) and never for the facilitator.
+404 `poker-not-configured` without a room. Never log the ticket.
 
 ### `GET /api/me`
 
@@ -240,6 +262,12 @@ repository there before it starts its forge reads.
 show it instead of `host/path`. `GET /api/repos` gives each repository its `name` (null when
 none). Refusal: 409 `not-followed`.
 
+### `GET /api/repos/:host/:path/users`
+
+`{ "users": [{ "login": "alice", "name": "Alice", "avatarUrl": "https://…" }] }`: the users the forge
+lets assign to the repository's issues, as `GET /api/tasks/:host/:path/:number/assignees` gives
+them, for the New task dialog. Refusal: 409 `not-followed`.
+
 ### `POST /api/repos/:host/:path/uploads`
 
 Stores a file in the uploads of a followed GitLab project, where the GitLab UI puts a file dragged
@@ -285,6 +313,24 @@ Refusal: 409 `not-followed`.
 a repository shared by several teams (`teams` in `.kanbai.yaml`), the backlog and the sprints are
 those of this team (see Teams in [forge-conventions.md](forge-conventions.md#teams)).
 
+### `GET /api/team/sprint-teams`
+
+The teams found in the sprint milestones (`Sprint 4 · api`, open or closed) of the followed
+repositories that declare no `teams` in `.kanbai.yaml`, so that the user can choose one that no
+rules file lists:
+
+```json
+{
+  "teams": [{ "team": "api", "repos": [{ "forge": "github", "host": "github.com", "path": "acme/api" }] }],
+  "warnings": []
+}
+```
+
+`teams` is sorted by key, each with the repositories where it has a sprint, in configuration
+order. A repository whose rules are refused is left out; one whose rules or milestones cannot be
+read gives an `unreachable` warning. The milestones are cached like the other sprint reads, until
+`POST /api/refresh`.
+
 ### `PUT /api/team`
 
 `{ "team": "api" }` saves the team of the user; `{ "team": null }` or a blank key removes it →
@@ -315,7 +361,7 @@ a warning (`readiness-sync-failed`, `status-migration-failed`), never an error.
 | `ready`     | `true`, `false`                                                                                                                                                            |
 | `blocked`   | `true`, `false`                                                                                                                                                            |
 | `sprint`    | sprint number: tasks of the `Sprint <N>` milestone                                                                                                                         |
-| `anomalies` | `true`: only tasks that need attention. The last value wins.                                                                                                               |
+| `anomalies` | `true`: only tasks with an anomaly. The last value wins.                                                                                                                   |
 | `sort`      | `priority` (backlog order, the default), `newest`, `oldest` (creation date), `recently-updated`, `least-recently-updated` (date of the last change); ties in backlog order |
 
 Each `repo` value must name a followed repository, as the CLI `--repo` does (`resolveRepoFilter`
@@ -404,6 +450,8 @@ becomes a `repo-not-found` or `unreachable` warning, never an error. Refusal: 40
 ### `GET /api/tasks/:host/:path/:number`
 
 `GET /api/tasks/github.com/acme/api/12` → `{ "task": { … }, "warnings": [] }`, open or closed.
+Add `?includeTypes=true` to include `types`, the type keys from this repository's rules.
+
 Like the backlog, the read syncs the `ready` label and moves `status:in-progress` to the native
 status, with the same warnings.
 
@@ -573,8 +621,9 @@ followed (409 `not-followed`). `Sprint` is:
 ```
 
 `state` is `active` (every milestone open), `closed` or `mixed`. Sprint warnings: `multiple-open`
-(several numbers have open milestones; the highest is the active one) and `mixed-state` (the
-milestones of one sprint disagree).
+(several numbers have open milestones; the highest is the active one), `mixed-state` (the
+milestones of one sprint disagree) and `team-not-set` (no team is configured and the followed
+repositories have only sprints of teams, listed in `teams`).
 
 ### `GET /api/sprints`
 
@@ -813,6 +862,7 @@ The tasks of the active sprint, as the closing form needs them.
       "ref": { "repo": { … }, "number": 12 },
       "title": "Fix the login",
       "webUrl": "https://…",
+      "type": "bugfix",
       "assignee": "alice",
       "status": "done",
       "estimate": 3,
@@ -833,6 +883,7 @@ The tasks of the active sprint, as the closing form needs them.
 }
 ```
 
+`type` is the key of the task's single `type:*` label, null without one or with several.
 `closing` is the closing comment an interrupted closing already posted: such a task needs no entry.
 `time.tasks` lists the tracked working hours of each task. The closing form allows corrections
 before saving the confirmed hours. Besides the sprint warnings, `warnings` has a
@@ -1027,16 +1078,16 @@ The rows of the meeting report as one XHTML table, for "Copy for Confluence": a 
 pasted in Confluence (Cloud or Data Center), and valid storage format for its REST API. It takes
 the parameters of `GET /api/sprints/:number/report`, plus:
 
-| Parameter | Values                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------- |
-| `sort`    | the column the rows are sorted on: `project`, `issue`, `title`, `type`, `statusAtEnd`, `expectedStatus`, `comments` |
-| `order`   | `asc` (default) or `desc`                                                                                           |
+| Parameter | Values                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `sort`    | the column the rows are sorted on: `project`, `issue`, `title`, `type`, `assignee`, `statusAtEnd`, `expectedStatus`, `comments` |
+| `order`   | `asc` (default) or `desc`                                                                                                       |
 
 Without `sort`, the rows keep the order of the report; with it, ties keep it too. The columns are
 Project (display name, else path, else `host/path` when two followed repositories share it),
-Issue (linked to the forge), Title, Type, Status at end, Expected status (`-` for a Not planned
-task) and Comments (one paragraph per relevant comment). A report without rows gives the header row
-alone.
+Issue (linked to the forge), Title, Type, Assignee (`Unassigned` when none, `-` when the issue
+cannot be read), Status at end, Expected status (`-` for a Not planned task) and Comments (one
+paragraph per relevant comment). A report without rows gives the header row alone.
 
 `GET /api/sprints/4/report/confluence?sort=issue&order=desc`
 

@@ -7,10 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "lint": "eslint . && prettier --check .",
+    "lint": "eslint . && prettier --check . && node scripts/check-duplicate-sources.js",
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && node --test \"scripts/*.test.js\"",
     "build": "pnpm -r build",
     "dev": "pnpm --parallel --filter @kanbai/server --filter @kanbai/web dev",
     "smoke": "node scripts/smoke.js",

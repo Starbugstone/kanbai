@@ -1,9 +1,9 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import { defineComponent } from 'vue';
 import { ApiError, NETWORK_ERROR, UNEXPECTED_RESPONSE, createApiClient } from '../api.js';
 import { fakeApi, type FakeRoutes } from '../testing/fake-api.js';
-import { API_CLIENT, useApi } from './useApi.js';
+import { API_CLIENT, createClientCache, useApi } from './useApi.js';
 
 /** Runs `useApi()` inside a component, as screens do. */
 function withApi(routes: FakeRoutes) {
@@ -113,5 +113,57 @@ describe('useApi', () => {
 
     expect(state.error.value?.status).toBe(0);
     expect(state.error.value?.code).toBe(NETWORK_ERROR);
+  });
+});
+
+describe('createClientCache', () => {
+  it('retries on the next caller after a failed load and caches once loaded', async () => {
+    let calls = 0;
+    const api = fakeApi({
+      'GET /api/team': () => {
+        calls += 1;
+        if (calls === 1) {
+          return Response.json(
+            { error: { code: 'internal-error', message: 'Temporary failure.' } },
+            { status: 500 },
+          );
+        }
+        return Response.json({ team: 'api' });
+      },
+    });
+    const useCachedTeam = createClientCache<
+      string | null | undefined,
+      { readonly team: string | null }
+    >(
+      () => undefined,
+      (client) => client.api.team.$get(),
+      (body) => body.team,
+    );
+    const read = () => {
+      let value!: ReturnType<typeof useCachedTeam>;
+      mount(
+        defineComponent(() => {
+          value = useCachedTeam();
+          return () => null;
+        }),
+        { global: { provide: api.provide } },
+      );
+      return value;
+    };
+
+    const first = read();
+    await flushPromises();
+    expect(first.value).toBeUndefined();
+    expect(calls).toBe(1);
+
+    const second = read();
+    await flushPromises();
+    expect(second.value).toBe('api');
+    expect(calls).toBe(2);
+
+    const third = read();
+    await flushPromises();
+    expect(third.value).toBe('api');
+    expect(calls).toBe(2);
   });
 });

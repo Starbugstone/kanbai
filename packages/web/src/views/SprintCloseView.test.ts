@@ -15,6 +15,7 @@ interface TaskData {
   ref: { repo: Repo; number: number };
   title: string;
   webUrl: string;
+  type: string | null;
   assignee: string | null;
   status: 'todo' | 'in-progress' | 'done' | 'abandoned';
   estimate: number | null;
@@ -31,6 +32,7 @@ function task(repo: Repo, number: number, overrides: Partial<TaskData> = {}): Ta
     ref: { repo, number },
     title: `Task ${String(number)}`,
     webUrl: `https://${repo.host}/${repo.path}/issues/${String(number)}`,
+    type: 'bugfix',
     assignee: 'alice',
     status: 'todo',
     estimate: 3,
@@ -190,6 +192,17 @@ function check(tasks: TaskData[], body: Body) {
   };
 }
 
+/** The rules of acme/api are read; those of group/web are not. */
+const REPOS = {
+  repos: [
+    {
+      repo: API,
+      rules: { status: 'ok', rules: { version: 1, types: { bugfix: {}, feature: {} } } },
+    },
+    { repo: WEB, rules: { status: 'missing' } },
+  ],
+};
+
 interface Options {
   tasks?: TaskData[];
   routes?: FakeRoutes;
@@ -205,6 +218,7 @@ async function mountView(options: Options = {}) {
   const closes: Body[] = [];
   const api = fakeApi({
     'GET /api/sprints': () => Response.json(SPRINTS),
+    'GET /api/repos': () => Response.json(REPOS),
     'GET /api/sprints/active/closing': () => Response.json(preparation(tasks)),
     'POST /api/sprints/active/closing/validate': async (request) => {
       const body = (await request.json()) as Body;
@@ -1493,13 +1507,13 @@ describe('SprintCloseView', () => {
 
       await select(view, 'acme/api#13').setValue('abandoned');
       await flushPromises();
-      const reason = document.querySelector<HTMLTextAreaElement>(
+      const reason = document.querySelector<HTMLInputElement>(
         '[data-testid="closing-abandon-reason"]',
       )!;
       reason.value = 'Replaced by the gateway.';
       reason.dispatchEvent(new Event('input'));
       await flushPromises();
-      document.querySelector<HTMLElement>('[data-testid="closing-abandon-confirm"]')!.click();
+      document.querySelector<HTMLElement>('[data-testid="confirm-confirm"]')!.click();
       await settle();
 
       const line = row(view, 'acme/api#13');
@@ -1548,12 +1562,10 @@ describe('SprintCloseView', () => {
       expect(sent).toEqual([]);
       // Shown as it was until the reason is given.
       expect(select(view, 'acme/api#13').element.value).toBe('in-progress');
-      const confirm = document.querySelector<HTMLButtonElement>(
-        '[data-testid="closing-abandon-confirm"]',
-      )!;
+      const confirm = document.querySelector<HTMLButtonElement>('[data-testid="confirm-confirm"]')!;
       expect(confirm.disabled).toBe(true);
 
-      const reason = document.querySelector<HTMLTextAreaElement>(
+      const reason = document.querySelector<HTMLInputElement>(
         '[data-testid="closing-abandon-reason"]',
       )!;
       reason.value = 'Replaced by the gateway.';
@@ -1577,7 +1589,7 @@ describe('SprintCloseView', () => {
 
       await select(view, 'acme/api#13').setValue('abandoned');
       await flushPromises();
-      document.querySelector<HTMLElement>('[data-testid="closing-abandon-cancel"]')!.click();
+      document.querySelector<HTMLElement>('[data-testid="confirm-cancel"]')!.click();
       await flushPromises();
 
       expect(dialog()).toBeNull();
@@ -1598,19 +1610,18 @@ describe('SprintCloseView', () => {
 
       await select(view, 'acme/api#13').setValue('abandoned');
       await flushPromises();
-      const reason = document.querySelector<HTMLTextAreaElement>(
+      const reason = document.querySelector<HTMLInputElement>(
         '[data-testid="closing-abandon-reason"]',
       )!;
       reason.value = 'Replaced by the gateway.';
       reason.dispatchEvent(new Event('input'));
       await flushPromises();
-      document.querySelector<HTMLElement>('[data-testid="closing-abandon-confirm"]')!.click();
+      document.querySelector<HTMLElement>('[data-testid="confirm-confirm"]')!.click();
       await flushPromises();
 
       expect(dialog()?.textContent).toContain('GitHub refused the change.');
       expect(
-        document.querySelector<HTMLTextAreaElement>('[data-testid="closing-abandon-reason"]')!
-          .value,
+        document.querySelector<HTMLInputElement>('[data-testid="closing-abandon-reason"]')!.value,
       ).toBe('Replaced by the gateway.');
       expect(view.find('[data-testid="closing-status-error"]').exists()).toBe(false);
       expect(select(view, 'acme/api#13').attributes('data-status')).toBe('in-progress');
@@ -1638,6 +1649,310 @@ describe('SprintCloseView', () => {
         row(view, 'acme/api#13').get<HTMLInputElement>('[data-testid="closing-remaining"]').element
           .readOnly,
       ).toBe(false);
+    });
+  });
+
+  describe('type', () => {
+    const typeSelect = (view: VueWrapper, ref: string) =>
+      row(view, ref).get<HTMLSelectElement>('[data-testid="closing-type-select"]');
+    const TYPE_URL = 'PUT /api/tasks/github.com/acme/api/13/type';
+    const typed = (type: string) => Response.json({ task: { type }, warnings: [] });
+
+    it("shows the type of each task among its repository's types", async () => {
+      const { wrapper: view } = await mountView({
+        tasks: [DONE, { ...ONGOING, type: null }, { ...ADDED, type: 'chore' }],
+        routes: {
+          'GET /api/repos/names': () =>
+            Response.json({ names: [{ host: WEB.host, path: WEB.path, name: 'Web' }] }),
+        },
+      });
+
+      expect(typeSelect(view, 'acme/api#12').element.value).toBe('bugfix');
+      expect(
+        typeSelect(view, 'acme/api#12')
+          .findAll('option')
+          .map((option) => option.text()),
+      ).toEqual(['bugfix', 'feature']);
+      expect(typeSelect(view, 'acme/api#13').attributes('data-type')).toBe('');
+      expect(typeSelect(view, 'acme/api#13').find('option:checked').text()).toBe('No type');
+      // The rules of group/web cannot be read: its type shows, and cannot be changed.
+      expect(typeSelect(view, 'group/web#7').element.value).toBe('chore');
+      expect(
+        typeSelect(view, 'group/web#7')
+          .findAll('option')
+          .map((option) => option.text()),
+      ).toEqual(['chore']);
+      expect(typeSelect(view, 'group/web#7').element.disabled).toBe(true);
+      expect(view.get('[data-testid="closing-rules-warning"]').text()).toBe(
+        'The rules of Web cannot be read: the types of its tasks cannot be changed. Fix them from Repositories.',
+      );
+    });
+
+    it('marks a type the rules do not list', async () => {
+      const { wrapper: view } = await mountView({ tasks: [{ ...ONGOING, type: 'chore' }] });
+      expect(
+        typeSelect(view, 'acme/api#13')
+          .findAll('option')
+          .map((option) => option.text()),
+      ).toEqual(['bugfix', 'feature', 'chore (unknown)']);
+      // group/web has no task in this sprint: its unreadable rules are not mentioned.
+      expect(view.find('[data-testid="closing-rules-warning"]').exists()).toBe(false);
+    });
+
+    it('writes the status and the type of a task one after the other, and waits for both', async () => {
+      const tasks = [structuredClone(DONE), structuredClone(ONGOING), structuredClone(ADDED)];
+      const sent: string[] = [];
+      let answerStatus: (() => void) | undefined;
+      let answerType: (() => void) | undefined;
+      const { wrapper: view } = await mountView({
+        tasks,
+        routes: {
+          'POST /api/tasks/github.com/acme/api/13/done': async () => {
+            sent.push('done');
+            await new Promise<void>((resolve) => (answerStatus = resolve));
+            tasks[1]!.status = 'done';
+            return Response.json({ task: { status: 'done', assignee: null }, warnings: [] });
+          },
+          [TYPE_URL]: async () => {
+            sent.push('type');
+            await new Promise<void>((resolve) => (answerType = resolve));
+            return typed('feature');
+          },
+        },
+      });
+      await fillValid(view);
+      await type(view, 'acme/api#13', 'remaining', '0');
+      await type(view, 'acme/api#13', 'comment', 'Smaller than planned.');
+      const statusSelect = row(view, 'acme/api#13').get<HTMLSelectElement>(
+        '[data-testid="closing-status-select"]',
+      );
+
+      await statusSelect.setValue('done');
+      await settle();
+      await typeSelect(view, 'acme/api#13').setValue('feature');
+      await settle();
+      // The type waits for the status write of the same task.
+      expect(sent).toEqual(['done']);
+      expect(trigger(view).attributes('disabled')).toBeDefined();
+
+      answerStatus?.();
+      await settle();
+      expect(sent).toEqual(['done', 'type']);
+      // The status is written, the type is still on its way.
+      expect(trigger(view).attributes('disabled')).toBeDefined();
+
+      answerType?.();
+      await settle();
+      expect(typeSelect(view, 'acme/api#13').attributes('data-type')).toBe('feature');
+      expect(trigger(view).attributes('disabled')).toBeUndefined();
+    });
+
+    it('keeps the type read back when a later change is refused', async () => {
+      let refuse = false;
+      const { wrapper: view } = await mountView({
+        routes: {
+          [TYPE_URL]: () =>
+            refuse
+              ? Response.json(
+                  { error: { code: 'forge-error', message: 'GitHub refused the change.' } },
+                  { status: 502 },
+                )
+              : typed('feature'),
+        },
+      });
+
+      await typeSelect(view, 'acme/api#13').setValue('feature');
+      await flushPromises();
+      refuse = true;
+      await typeSelect(view, 'acme/api#13').setValue('bugfix');
+      await flushPromises();
+
+      // Back to the type the forge has now, not to the one first read.
+      expect(typeSelect(view, 'acme/api#13').attributes('data-type')).toBe('feature');
+    });
+
+    it('locks the type while the sprint closes', async () => {
+      let answer: (() => void) | undefined;
+      const { wrapper: view } = await mountView({
+        routes: {
+          'POST /api/sprints/active/close': async () => {
+            await new Promise<void>((resolve) => (answer = resolve));
+            return Response.json(
+              {
+                error: { code: 'no-active-sprint', message: 'There is no active sprint to close.' },
+              },
+              { status: 409 },
+            );
+          },
+        },
+      });
+      await fillValid(view);
+      expect(typeSelect(view, 'acme/api#13').element.disabled).toBe(false);
+
+      await trigger(view).trigger('click');
+      document.querySelector<HTMLElement>('[data-testid="confirm-confirm"]')!.click();
+      await flushPromises();
+      expect(typeSelect(view, 'acme/api#13').element.disabled).toBe(true);
+
+      answer?.();
+      await flushPromises();
+    });
+
+    it('says when the rules cannot be read, and reads them again', async () => {
+      let fail = true;
+      const { wrapper: view } = await mountView({
+        routes: {
+          'GET /api/repos': () =>
+            fail
+              ? Response.json(
+                  { error: { code: 'forge-error', message: 'GitHub is down.' } },
+                  { status: 502 },
+                )
+              : Response.json(REPOS),
+        },
+      });
+      expect(view.get('[data-testid="closing-repos-error"]').text()).toContain(
+        'the types cannot be changed',
+      );
+      expect(typeSelect(view, 'acme/api#13').element.disabled).toBe(true);
+
+      fail = false;
+      await view.get('[data-testid="closing-repos-retry"]').trigger('click');
+      await flushPromises();
+
+      expect(view.find('[data-testid="closing-repos-error"]').exists()).toBe(false);
+      expect(typeSelect(view, 'acme/api#13').element.disabled).toBe(false);
+    });
+
+    it('writes the type chosen on the forge and shows the type read back', async () => {
+      const bodies: unknown[] = [];
+      const { wrapper: view } = await mountView({
+        routes: {
+          [TYPE_URL]: async (request) => {
+            bodies.push(await request.json());
+            return typed('feature');
+          },
+        },
+      });
+
+      await typeSelect(view, 'acme/api#13').setValue('feature');
+      await flushPromises();
+
+      expect(bodies).toEqual([{ type: 'feature' }]);
+      expect(typeSelect(view, 'acme/api#13').attributes('data-type')).toBe('feature');
+      expect(row(view, 'acme/api#13').find('[data-testid="closing-type-error"]').exists()).toBe(
+        false,
+      );
+    });
+
+    it('keeps the type editable once the closing comment of the task is posted', async () => {
+      const posted = {
+        ...DONE,
+        closing: {
+          kind: 'closing',
+          sprint: 5,
+          statusAtStart: 'todo',
+          statusAtEnd: 'done',
+          estimatedSpAtStart: 3,
+          plannedSp: 3,
+          doneSp: 3,
+          remainingSp: 0,
+          revisedTotal: 3,
+          comment: 'Done early.',
+        },
+      };
+      const sent: unknown[] = [];
+      const { wrapper: view } = await mountView({
+        tasks: [posted, ONGOING],
+        routes: {
+          'PUT /api/tasks/github.com/acme/api/12/type': async (request) => {
+            sent.push(await request.json());
+            return typed('feature');
+          },
+        },
+      });
+      expect(typeSelect(view, 'acme/api#12').element.disabled).toBe(false);
+
+      await typeSelect(view, 'acme/api#12').setValue('feature');
+      await flushPromises();
+
+      expect(sent).toEqual([{ type: 'feature' }]);
+      expect(typeSelect(view, 'acme/api#12').attributes('data-type')).toBe('feature');
+    });
+
+    it('shows a refused change and keeps the type read from the forge', async () => {
+      const { wrapper: view } = await mountView({
+        routes: {
+          [TYPE_URL]: () =>
+            Response.json(
+              { error: { code: 'forge-error', message: 'GitHub refused the change.' } },
+              { status: 502 },
+            ),
+        },
+      });
+
+      await typeSelect(view, 'acme/api#13').setValue('feature');
+      await flushPromises();
+
+      expect(typeSelect(view, 'acme/api#13').attributes('data-type')).toBe('bugfix');
+      expect(row(view, 'acme/api#13').get('[data-testid="closing-type-error"]').text()).toBe(
+        'GitHub refused the change.',
+      );
+    });
+  });
+
+  describe('totals', () => {
+    const totals = (view: VueWrapper) => ({
+      done: view.get('[data-testid="closing-total-done"]').text(),
+      notPlanned: view.get('[data-testid="closing-total-not-planned"]').text(),
+    });
+
+    it('adds up the Done SP typed, planned and Not planned tasks apart', async () => {
+      const { wrapper: view } = await mountView();
+      // Only the task still To do is prefilled, with Done 0.
+      expect(totals(view)).toEqual({ done: '0', notPlanned: '0' });
+
+      await type(view, 'acme/api#12', 'done', '3');
+      await type(view, 'acme/api#13', 'done', '1.5');
+      await type(view, 'group/web#7', 'done', '2');
+      expect(totals(view)).toEqual({ done: '4.5', notPlanned: '2' });
+      expect(view.get('[data-testid="closing-totals"]').text()).toBe(
+        'Done SP: 4.5 planned · 2 not planned',
+      );
+
+      // A field that is not a number counts for nothing until it is corrected.
+      await type(view, 'acme/api#13', 'done', 'abc');
+      expect(totals(view)).toEqual({ done: '3', notPlanned: '2' });
+      // Nor does a negative one, which the closing refuses.
+      await type(view, 'acme/api#13', 'done', '-2');
+      expect(totals(view)).toEqual({ done: '3', notPlanned: '2' });
+    });
+
+    it('counts the Done SP of a closing comment already posted, and nothing for an Abandoned task', async () => {
+      const { wrapper: view } = await mountView({
+        tasks: [
+          {
+            ...DONE,
+            closing: {
+              kind: 'closing',
+              sprint: 5,
+              statusAtStart: 'todo',
+              statusAtEnd: 'done',
+              estimatedSpAtStart: 3,
+              plannedSp: 3,
+              doneSp: 3,
+              remainingSp: 0,
+              revisedTotal: 3,
+              comment: null,
+            },
+          },
+          { ...ONGOING, status: 'abandoned' },
+          ADDED,
+        ],
+      });
+      await type(view, 'group/web#7', 'done', '1');
+
+      expect(totals(view)).toEqual({ done: '3', notPlanned: '1' });
     });
   });
 });

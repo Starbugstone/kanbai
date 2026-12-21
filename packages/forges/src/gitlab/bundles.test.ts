@@ -84,7 +84,7 @@ function gitlab(
   });
   const client = createGitLabClient({
     host: 'gitlab.example.com',
-    getToken: () => Promise.resolve('glpat-test'),
+    token: () => Promise.resolve('glpat-test'),
     fetch: mock.fetch,
     retry: { sleep: instantSleep([]) },
     nativeStatuses,
@@ -651,6 +651,29 @@ describe('GitLab sprint board bundle of the active sprint', () => {
       (title) => [
         inSprint(1, title),
         inSprint(2, title, { labels: page([{ title: 'type:bugfix' }], true) }),
+      ],
+    );
+
+    const batch = await client.readMultiRepoSprintBoard!([WEB], {
+      rulesFile: '.kanbai.yaml',
+      includeLabels: false,
+      team: null,
+    });
+    const alone = await client.readMultiRepoMilestoneIssues!([WEB], 'Sprint 4');
+
+    const web = batch.get(WEB);
+    expect(web?.ok === true && web.value.milestoneIssues).toEqual({});
+    expect(alone.get(WEB)).toEqual({ ok: true, value: null });
+  });
+
+  it('leaves out a sprint with an issue whose assignees do not fit, to be read over REST', async () => {
+    const { client } = sprintGitlab(
+      () => [milestone('Sprint 4', 'active', '2026-11-02')],
+      (title) => [
+        inSprint(1, title),
+        inSprint(2, title, {
+          assignees: page([{ username: 'alice', name: 'Alice', avatarUrl: null }], true),
+        }),
       ],
     );
 

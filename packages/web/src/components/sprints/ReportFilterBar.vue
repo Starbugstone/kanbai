@@ -31,11 +31,11 @@ interface Choice {
   readonly label: string;
 }
 
-const { repoLabelOr } = useRepoNames();
+const { repoLabel } = useRepoNames();
 /** A `host/path` value, shown as the display name of its repository when it has one. */
 function labelOf(value: string): string {
   const slash = value.indexOf('/');
-  return repoLabelOr({ host: value.slice(0, slash), path: value.slice(slash + 1) }, value);
+  return repoLabel({ host: value.slice(0, slash), path: value.slice(slash + 1) });
 }
 
 /** The choices, plus the selected value when the choices do not hold it (from a URL). */
@@ -83,8 +83,10 @@ const groups = computed(() => [
 
 function set(key: ReportFilterKey, value: string): void {
   const next: ReportFilters = { ...model.value };
+  const status = REPORT_STATUSES.find((candidate) => candidate === value);
   if (value === ALL) delete next[key];
-  else (next as Record<ReportFilterKey, string>)[key] = value;
+  else if (key !== 'status') next[key] = value;
+  else if (status !== undefined) next.status = status;
   model.value = next;
 }
 </script>

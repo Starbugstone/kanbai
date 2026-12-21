@@ -13,7 +13,7 @@ import {
 } from '@kanbai/core';
 import { normalizeHost } from './auth/host.js';
 import { createTokenProvider, type TokenProvider } from './auth/token.js';
-import type { FetchLike } from './github/http.js';
+import type { FetchLike } from './forge-http.js';
 import { createForgeProvider } from './provider.js';
 
 /** `real` talks to GitHub and GitLab with the user's tokens; `fake` to in-memory forges. */

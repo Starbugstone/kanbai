@@ -14,14 +14,14 @@ import {
 } from '../domain/labels.js';
 import { PRIORITIES, type StoryPoints } from '../domain/types.js';
 import type { ForgeClient, ForgeLabel } from '../forge/forge-client.js';
-import { createLimiter, DEFAULT_READ_CONCURRENCY } from './common.js';
+import { createLimiter, DEFAULT_READ_CONCURRENCY, type Limiter } from './common.js';
 
 /**
  * One limit of label creations per forge client, so per host: many repositories provisioned at
  * once do not multiply the writes running on the same forge.
  */
-const creationLimits = new WeakMap<ForgeClient, ReturnType<typeof createLimiter>>();
-const creationLimitOf = (forge: ForgeClient): ReturnType<typeof createLimiter> => {
+const creationLimits = new WeakMap<ForgeClient, Limiter>();
+const creationLimitOf = (forge: ForgeClient): Limiter => {
   let limit = creationLimits.get(forge);
   if (limit === undefined) {
     limit = createLimiter(DEFAULT_READ_CONCURRENCY);

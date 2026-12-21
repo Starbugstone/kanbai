@@ -1138,7 +1138,7 @@ describe('GET /api/sprints/:number/report/confluence', () => {
   it('refuses an unknown sort column with 400 invalid-request', async () => {
     const api = await sprintApi();
     await startSprint(api);
-    const response = await api.get('/api/sprints/2/report/confluence?sort=assignee');
+    const response = await api.get('/api/sprints/2/report/confluence?sort=plannedSp');
     expect(response.status).toBe(400);
     expect((await errorOf(response)).code).toBe('invalid-request');
   });

@@ -3,7 +3,7 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Services } from '@kanbai/forges';
-import type { RunningServer } from '@kanbai/server';
+import type { PokerRoomOptions, RunningServer } from '@kanbai/server';
 import { UsageError } from './errors.js';
 
 /** Port of `kanbai serve` without `--port`: the `DEFAULT_PORT` of `@kanbai/server`. */
@@ -17,11 +17,34 @@ export interface ServeRuntime {
   readonly openBrowser?: (url: string) => Promise<void>;
   /** Called once the server listens. Tests close it from here. */
   readonly started?: (server: RunningServer) => void;
+  /** Asks GitHub for the latest release (the update notice). Default: the global `fetch`. */
+  readonly fetch?: typeof fetch;
 }
 
 export interface ServeOptions {
   readonly port: number;
   readonly open: boolean;
+  /** The scrum poker room the web app links and launches. */
+  readonly poker?: PokerRoomOptions;
+}
+
+export async function pokerFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<{ readonly poker?: PokerRoomOptions; readonly warning?: string }> {
+  const url = env['KANBAI_POKER_URL']?.trim() ?? '';
+  const key = env['POKER_HOST_KEY']?.trim() ?? '';
+  if (url === '' && key === '') return {};
+  const disabled = 'the Scrum poker link stays off.';
+  if (key === '') return { warning: `KANBAI_POKER_URL is set without POKER_HOST_KEY: ${disabled}` };
+  if (url === '') return { warning: `POKER_HOST_KEY is set without KANBAI_POKER_URL: ${disabled}` };
+  const { pokerRoom } = await import('@kanbai/server');
+  const poker = pokerRoom({ url, key });
+  if (poker === null) {
+    return {
+      warning: `KANBAI_POKER_URL is not an HTTP or HTTPS URL without credentials: ${disabled}`,
+    };
+  }
+  return { poker };
 }
 
 /**
@@ -56,7 +79,12 @@ export async function serve(
   try {
     // Loaded here only: the other commands call the services without the server code.
     const { startServer } = await import('@kanbai/server');
-    server = await startServer({ services, port: options.port, staticDir: webDir });
+    server = await startServer({
+      services,
+      port: options.port,
+      staticDir: webDir,
+      ...(options.poker === undefined ? {} : { poker: options.poker }),
+    });
   } catch (error) {
     throw portError(error, options.port) ?? error;
   }
@@ -81,7 +109,7 @@ export function parsePort(text: string): number {
 }
 
 function portError(error: unknown, port: number): UsageError | null {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
   if (code === 'EADDRINUSE') {
     return new UsageError(
       'port-in-use',

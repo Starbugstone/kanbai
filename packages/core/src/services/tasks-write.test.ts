@@ -181,7 +181,7 @@ describe('createTask', () => {
     expect(issue.body).toBe(
       formatIssueBody({ description: '', definitionOfDone: valid.definitionOfDone }),
     );
-    // syncReadiness adds `ready` right after the creation.
+    // The readiness sync adds `ready` right after the creation.
     expect([...issue.labels].sort()).toEqual(['priority:normal', 'ready', 'type:documentation']);
     expect(result.task.ready).toBe(true);
   });
@@ -652,8 +652,7 @@ describe('label setters', () => {
 
   it('setPriority refuses an unknown priority', async () => {
     const { service } = setup();
-    // A value from the CLI or the API, not checked by the type system.
-    const result = await service.setPriority(ISSUE_1, 'urgent' as never);
+    const result = await service.setPriority(ISSUE_1, 'urgent');
     expect(result).toMatchObject({ ok: false, code: 'invalid-priority' });
   });
 });

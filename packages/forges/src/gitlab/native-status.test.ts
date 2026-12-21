@@ -133,7 +133,7 @@ function gitlab(
   const mock = routeFetch(route);
   const client = createGitLabClient({
     host: 'gitlab.example.com',
-    getToken: () => Promise.resolve('glpat-test'),
+    token: () => Promise.resolve('glpat-test'),
     fetch: mock.fetch,
     retry: { sleep: instantSleep([]) },
     ...options,

@@ -2,7 +2,7 @@
 import MarkdownView from '../markdown/MarkdownView.vue';
 import AppIcon from '../ui/AppIcon.vue';
 import AppPill from '../ui/AppPill.vue';
-import { sprintTitle } from '../sprint/sprint.js';
+import { sprintTitle } from '@kanbai/sprint-planning';
 import {
   STATUS_LABELS,
   formatDate,

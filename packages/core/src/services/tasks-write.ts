@@ -18,7 +18,7 @@ import {
   teamLabel,
   typeLabel,
 } from '../domain/labels.js';
-import { formatStoryPoints } from '../domain/story-points.js';
+import { canFormatStoryPoints } from '../domain/story-points.js';
 import {
   DEFAULT_PRIORITY,
   PRIORITIES,
@@ -32,7 +32,7 @@ import {
 import type { ForgeUpload, IssueUpdate, NewUpload } from '../forge/forge-client.js';
 import { ensureStoryPointsLabel } from './labels.js';
 import { describeRepo, refusal, type Refusal } from './common.js';
-import { REPO_RULES_FILE, type RepoNotFoundRefusal } from './repositories.js';
+import { REPO_RULES_FILE, type RepoNotFoundRefusal } from './repo-rules-read.js';
 import {
   createTaskAccessor,
   refusingUnknownAssignee,
@@ -125,8 +125,8 @@ export interface CreateTaskRequest {
   readonly title: string;
   /** Type key, defined in the repository's `.kanbai.yaml`. */
   readonly type: string;
-  /** Default `normal`. */
-  readonly priority?: Priority;
+  /** One of `PRIORITIES`, default `normal`. Refused with `invalid-priority` otherwise. */
+  readonly priority?: string;
   /** Free Markdown. Default empty. */
   readonly description?: string;
   /** At least one criterion with text. */
@@ -231,7 +231,7 @@ export interface TaskWriteServiceOptions extends TaskAccessOptions {
  * The only way KanbAI creates tasks, and the writes on their content and labels. Every write is
  * checked first; a business refusal is returned, forge errors are thrown as `ForgeError`. After
  * each write, the repository's cached reads are invalidated and the task is read again with
- * `TaskReadService.getTask`, which runs `syncReadiness` on it.
+ * `TaskReadService.getTask`, which synchronizes its readiness.
  * Tasks of the active sprint can be edited like any other.
  */
 export interface TaskWriteService {
@@ -257,8 +257,11 @@ export interface TaskWriteService {
   setType(ref: TaskRef, type: string): Promise<SetTypeResult>;
   /** Sets the `team:*` label, removing the other ones. The repository must declare the team. */
   setTeam(ref: TaskRef, team: string): Promise<SetTeamResult>;
-  /** Sets the `priority:*` label, removing the other ones. */
-  setPriority(ref: TaskRef, priority: Priority): Promise<SetPriorityResult>;
+  /**
+   * Sets the `priority:*` label, removing the other ones. Refused with `invalid-priority` when
+   * `priority` is not one of `PRIORITIES`.
+   */
+  setPriority(ref: TaskRef, priority: string): Promise<SetPriorityResult>;
   /** Sets the `sp:*` label, removing the other ones; null removes the estimate. */
   setStoryPoints(ref: TaskRef, value: StoryPoints | null): Promise<SetStoryPointsResult>;
   /**
@@ -297,9 +300,6 @@ export function createTaskWriteService(options: TaskWriteServiceOptions): TaskWr
     const { client, repo, issue } = access;
     const toRemove = issue.labels.filter((label) => isOfKind(label) && label !== wanted);
     const toAdd = wanted !== null && !issue.labels.includes(wanted) ? [wanted] : [];
-    if (toRemove.length === 0 && toAdd.length === 0) {
-      return afterWrite(access, issue.number);
-    }
     return writeTask(access, issue.number, [
       ...(toRemove.length > 0
         ? [() => client.removeLabels(repo.path, issue.number, toRemove)]
@@ -623,13 +623,7 @@ function formatMegabytes(bytes: number): string {
 
 /** The `sp:*` label of `value`, null when it is not a valid story points value. */
 function storyPointsLabelOf(value: unknown): string | null {
-  if (!isStoryPoints(value)) return null;
-  try {
-    formatStoryPoints(value);
-    return storyPointsLabel(value);
-  } catch {
-    return null;
-  }
+  return isStoryPoints(value) && canFormatStoryPoints(value) ? storyPointsLabel(value) : null;
 }
 
 function isPriority(value: unknown): value is Priority {

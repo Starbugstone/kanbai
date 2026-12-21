@@ -1,6 +1,8 @@
 import { execFile as nodeExecFile } from 'node:child_process';
 import type { ForgeKind } from '@kanbai/core';
-import { ForgeAuthError } from './errors.js';
+import { loginCommand } from '../errors.js';
+import { TokenError } from './errors.js';
+import { createTimedReads } from '../timed-reads.js';
 import { normalizeHost } from './host.js';
 
 /** Time given to `gh` / `glab` to answer. */
@@ -32,7 +34,8 @@ export interface TokenProviderOptions {
 export interface TokenProvider {
   /**
    * Returns the token for a forge host. Order: env `KANBAI_TOKEN_<HOST>`, then the official CLI
-   * (`gh` / `glab`). CLI tokens are cached in memory for the life of the provider.
+   * (`gh` / `glab`), except in Docker (`KANBAI_DOCKER=1`), whose image has neither. CLI tokens are
+   * cached in memory for the life of the provider.
    */
   getToken(forge: ForgeKind, host: string): Promise<string>;
   /** Forgets cached tokens, e.g. after the user logged in again. */
@@ -53,7 +56,9 @@ export function tokenEnvVarName(host: string): string {
 export function createTokenProvider(options: TokenProviderOptions = {}): TokenProvider {
   const execFile: ExecFileLike = options.execFile ?? nodeExecFile;
   const env = options.env ?? process.env;
-  const cache = new Map<string, Promise<string>>();
+  const inDocker = env.KANBAI_DOCKER === '1';
+  // A failure is not kept: the user may log in and retry in the same process.
+  let tokens = createTimedReads<string>(Infinity);
 
   function run(file: string, args: readonly string[]): Promise<CliResult> {
     return new Promise((resolve) => {
@@ -68,16 +73,8 @@ export function createTokenProvider(options: TokenProviderOptions = {}): TokenPr
     });
   }
 
-  async function fromCli(forge: ForgeKind, host: string): Promise<string> {
-    try {
-      return await (forge === 'github' ? githubToken(run, host) : gitlabToken(run, host));
-    } catch (error) {
-      // Name the forge and host, so that a caller can tell which login to run.
-      if (error instanceof ForgeAuthError) {
-        throw new ForgeAuthError(error.code, error.message, { forge, host });
-      }
-      throw error;
-    }
+  function fromCli(forge: ForgeKind, host: string): Promise<string> {
+    return forge === 'github' ? githubToken(run, host) : gitlabToken(run, host);
   }
 
   return {
@@ -87,20 +84,13 @@ export function createTokenProvider(options: TokenProviderOptions = {}): TokenPr
       if (override) {
         return Promise.resolve(override);
       }
-      const key = `${forge} ${host}`;
-      let token = cache.get(key);
-      if (token === undefined) {
-        token = fromCli(forge, host);
-        cache.set(key, token);
-        // A failure is not cached: the user may log in and retry in the same process.
-        token.catch(() => {
-          if (cache.get(key) === token) cache.delete(key);
-        });
+      if (inDocker) {
+        return Promise.reject(noTokenInDocker(forge, host));
       }
-      return token;
+      return tokens.read(`${forge} ${host}`, () => fromCli(forge, host));
     },
     clearCache() {
-      cache.clear();
+      tokens = createTimedReads<string>(Infinity);
     },
   };
 }
@@ -127,7 +117,7 @@ const CLIS = {
 } as const;
 
 function loginHint(forge: ForgeKind, host: string): string {
-  return `Run: ${CLIS[forge].program} auth login --hostname ${host}`;
+  return `Run: ${loginCommand(forge, host)}`;
 }
 
 /**
@@ -136,13 +126,14 @@ function loginHint(forge: ForgeKind, host: string): string {
  */
 async function githubToken(run: Run, host: string): Promise<string> {
   const result = await run('gh', ['auth', 'token', '--hostname', host]);
-  failOnSpawnError('github', result);
+  failOnSpawnError('github', host, result);
   const token = result.stdout.trim();
   // stderr only picks the error; it never goes into the message.
   if (result.error && /unknown command/i.test(result.stderr)) {
-    throw new ForgeAuthError(
+    throw new TokenError(
       'cli-failed',
       `The installed GitHub CLI (gh) is too old: KanbAI needs gh 2.17 or later. Install the GitHub CLI: ${CLIS.github.installUrl}`,
+      { forge: 'github', host },
     );
   }
   if (result.error || token === '') {
@@ -165,14 +156,14 @@ async function githubToken(run: Run, host: string): Promise<string> {
  */
 async function gitlabToken(run: Run, host: string): Promise<string> {
   const configResult = await run('glab', ['config', 'get', 'token', '--host', host]);
-  failOnSpawnError('gitlab', configResult);
+  failOnSpawnError('gitlab', host, configResult);
   const configToken = configResult.error ? '' : configResult.stdout.trim();
   if (configToken !== '') {
     return configToken;
   }
 
   const statusResult = await run('glab', ['auth', 'status', '--hostname', host, '--show-token']);
-  failOnSpawnError('gitlab', statusResult);
+  failOnSpawnError('gitlab', host, statusResult);
   const statusToken = parseGlabStatusToken(`${statusResult.stdout}\n${statusResult.stderr}`);
   if (statusResult.error || statusToken === null) {
     throw notLoggedIn('gitlab', host);
@@ -192,45 +183,47 @@ function parseGlabStatusToken(output: string): string | null {
 }
 
 /** Throws when the CLI could not run at all: not installed, or too slow. */
-function failOnSpawnError(forge: ForgeKind, result: CliResult): void {
+function failOnSpawnError(forge: ForgeKind, host: string, result: CliResult): void {
   const { error } = result;
   if (!error) return;
   const cli = CLIS[forge];
   if (error.code === 'ENOENT') {
-    throw new ForgeAuthError(
+    throw new TokenError(
       'cli-missing',
       `The ${cli.name} (${cli.program}) is not installed or not on the PATH. Install the ${cli.name}: ${cli.installUrl}`,
+      { forge, host },
     );
   }
   if (error.killed || error.code === 'ETIMEDOUT') {
-    throw new ForgeAuthError(
+    throw new TokenError(
       'timeout',
       `The ${cli.name} (${cli.program}) did not answer within ${CLI_TIMEOUT_MS / 1000} s.`,
+      { forge, host },
     );
   }
   if (typeof error.code === 'string') {
     // Spawn failures other than ENOENT (EACCES…). The message names the program, never its output.
-    throw new ForgeAuthError(
+    throw new TokenError(
       'cli-failed',
       `The ${cli.name} (${cli.program}) could not be started (${error.code}).`,
+      { forge, host },
     );
   }
 }
 
-function notLoggedIn(forge: ForgeKind, host: string): ForgeAuthError {
-  const cli = CLIS[forge];
-  return new ForgeAuthError(
-    'not-logged-in',
-    `The ${cli.name} (${cli.program}) has no token for ${host}. ${loginHint(forge, host)}`,
+function noTokenInDocker(forge: ForgeKind, host: string): TokenError {
+  return new TokenError(
+    'no-token-variable',
+    `KanbAI runs in Docker and has no token for ${host}. On the host machine, run \`${loginCommand(forge, host)}\` then \`kanbai repo add <url>\` for a repository of ${host}, or set ${tokenEnvVarName(host)}. Then run ./docker-up.sh again.`,
+    { forge, host },
   );
 }
 
-const defaultProvider = createTokenProvider();
-
-/**
- * Returns the token for a forge host, through `KANBAI_TOKEN_<HOST>` or `gh` / `glab`. Cached in
- * memory per process. Never log the result.
- */
-export function getToken(forge: ForgeKind, host: string): Promise<string> {
-  return defaultProvider.getToken(forge, host);
+function notLoggedIn(forge: ForgeKind, host: string): TokenError {
+  const cli = CLIS[forge];
+  return new TokenError(
+    'not-logged-in',
+    `The ${cli.name} (${cli.program}) has no token for ${host}. ${loginHint(forge, host)}`,
+    { forge, host },
+  );
 }

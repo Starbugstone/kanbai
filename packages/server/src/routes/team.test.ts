@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TASKS, errorOf, jsonOf, testApi } from '../../test/api-harness.js';
+import { REPO, SEED, TASKS, errorOf, jsonOf, testApi } from '../../test/api-harness.js';
 
 describe('/api/team', () => {
   it('saves the team of the user, reads it back and removes it', async () => {
@@ -16,6 +16,37 @@ describe('/api/team', () => {
       team: null,
     });
     expect((await api.services.config.read()).team).toBeUndefined();
+  });
+
+  it('lists the teams of the sprints of repositories without teams', async () => {
+    const api = await testApi({
+      seed: {
+        ...SEED,
+        repos: (SEED.repos ?? []).map((item) =>
+          item.path === REPO.path
+            ? {
+                ...item,
+                milestones: [
+                  { title: 'Sprint 4' },
+                  { title: 'Sprint 2 · web', state: 'closed' },
+                  { title: 'Sprint 3 · api' },
+                ],
+              }
+            : item,
+        ),
+      },
+    });
+
+    const response = await api.get('/api/team/sprint-teams');
+
+    expect(response.status).toBe(200);
+    expect(await jsonOf(response)).toEqual({
+      teams: [
+        { team: 'api', repos: [REPO] },
+        { team: 'web', repos: [REPO] },
+      ],
+      warnings: [],
+    });
   });
 
   it('refuses an invalid team key with 422 invalid-team', async () => {

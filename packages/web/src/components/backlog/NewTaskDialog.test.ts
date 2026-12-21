@@ -7,7 +7,6 @@ import NewTaskDialog from './NewTaskDialog.vue';
 
 const API = { forge: 'github', host: 'github.com', path: 'acme/api' } as const;
 const WEB = { forge: 'gitlab', host: 'gitlab.example.com', path: 'group/web' } as const;
-const BARE = { forge: 'github', host: 'github.com', path: 'acme/bare' } as const;
 
 const API_REPO: FollowedRepository = {
   repo: API,
@@ -36,16 +35,6 @@ const WEB_REPO: FollowedRepository = {
         migration: { storyPoints: 'optional' },
       },
     },
-  },
-};
-const BARE_REPO: FollowedRepository = {
-  repo: BARE,
-  name: null,
-  rules: {
-    status: 'missing-rules',
-    file: '.kanbai.yaml',
-    defaultBranch: 'main',
-    defaultRules: 'version: 1\n',
   },
 };
 
@@ -139,8 +128,8 @@ describe('NewTaskDialog', () => {
     expect(inDialog('new-task-sprint-note')).toBeNull();
   });
 
-  it('offers only the repositories whose rules are valid, none chosen among several', async () => {
-    await mountDialog({ repos: [API_REPO, WEB_REPO, BARE_REPO] });
+  it('offers the repositories it is given, none chosen among several', async () => {
+    await mountDialog({ repos: [API_REPO, WEB_REPO] });
 
     expect(optionsOf('new-task-repo')).toEqual([
       '',

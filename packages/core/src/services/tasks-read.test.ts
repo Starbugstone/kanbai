@@ -18,11 +18,8 @@ import {
 } from '../forge/fake-forge-seed.js';
 import type { ForgeClient } from '../forge/forge-client.js';
 import { createRepositoryService } from './repositories.js';
-import {
-  createTaskReadService,
-  type BacklogFilters,
-  type TaskReadServiceOptions,
-} from './tasks-read.js';
+import type { BacklogFilters } from './backlog-items.js';
+import { createTaskReadService, type TaskReadServiceOptions } from './tasks-read.js';
 
 const BASIC_SEED = fileURLToPath(new URL('../../test/fixtures/basic-seed.json', import.meta.url));
 
@@ -891,18 +888,10 @@ describe('listAvailableForAgents', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('uses the injected active sprint lookup', async () => {
-    const { service } = await setup({ service: { activeSprint: () => Promise.resolve(1) } });
-    expect(await service.listAvailableForAgents()).toEqual({
-      sprint: 1,
-      team: null,
-      items: [],
-      warnings: [],
-    });
-  });
-
   it('returns nothing when there is no active sprint', async () => {
-    const { service } = await setup({ service: { activeSprint: () => Promise.resolve(null) } });
+    const { forge, service } = await setup();
+    await forge.updateMilestone('acme/api', 'Sprint 2', { state: 'closed' });
+    await forge.updateMilestone('acme/web', 'Sprint 2', { state: 'closed' });
     expect(await service.listAvailableForAgents()).toEqual({
       sprint: null,
       team: null,

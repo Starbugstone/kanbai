@@ -1,6 +1,5 @@
 import { CommanderError } from 'commander';
-import type { Refusal } from '@kanbai/core';
-import { RefusalError, describeError, redactSecrets } from '@kanbai/forges';
+import { describeError, redactSecrets } from '@kanbai/forges';
 import type { CliErrorOutput } from './output.js';
 
 /** Exit codes of every command. */
@@ -29,12 +28,20 @@ export class UsageError extends Error {
   }
 }
 
-/** Throws a service refusal, answered with exit code 1. */
-export function refuse(refusal: Refusal<string, unknown>): never {
-  throw new RefusalError(refusal);
+/** A service the command talks to does not answer, or answers something unexpected. Exit code 3. */
+export class CliError extends Error {
+  override readonly name = 'CliError';
+
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly details: unknown = null,
+  ) {
+    super(message);
+  }
 }
 
-export interface CliFailure {
+interface CliFailure {
   readonly exitCode: ExitCode;
   readonly output: CliErrorOutput;
 }
@@ -43,6 +50,9 @@ export interface CliFailure {
 export function describeFailure(error: unknown): CliFailure {
   if (error instanceof UsageError) {
     return failure(EXIT_CODES.usage, error.code, error.message, error.details);
+  }
+  if (error instanceof CliError) {
+    return failure(EXIT_CODES.forge, error.code, error.message, error.details);
   }
   if (error instanceof CommanderError) {
     return failure(EXIT_CODES.usage, 'usage', error.message.replace(/^error: /, ''), null);

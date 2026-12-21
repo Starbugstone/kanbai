@@ -121,6 +121,26 @@ describe('SprintView', () => {
     expect(api.requests).toContain('GET /api/sprints/2/consistency');
   });
 
+  it('shows the assignee, Unassigned, or `-` when the issue could not be read', async () => {
+    const { wrapper } = await mountView('/reports/2', {
+      'GET /api/sprints/2/report': () =>
+        Response.json(
+          report(2, 'closed', [
+            closedRow({ number: 1 }),
+            closedRow({ number: 2, assignee: null }),
+            closedRow({ number: 3, assignee: null, webUrl: null }),
+          ]),
+        ),
+      'GET /api/sprints/2/consistency': NO_MISMATCH,
+    });
+
+    expect(
+      ['acme/api#1', 'acme/api#2', 'acme/api#3'].map((ref) =>
+        task(wrapper, ref).get('[data-testid="task-assignee"]').text(),
+      ),
+    ).toEqual(['alice', 'Unassigned', '-']);
+  });
+
   it('shows `-` for the end values of the active sprint', async () => {
     const { wrapper } = await mountView('/reports/3', {
       'GET /api/sprints/3/report': () => Response.json(report(3, 'active', [activeRow()])),

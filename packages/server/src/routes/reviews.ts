@@ -2,12 +2,10 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Services } from '@kanbai/forges';
 import { validate } from '../validation.js';
+import { optionalBooleanFlag } from './shared.js';
 
 const reviewsQuery = z.strictObject({
-  hideApproved: z
-    .enum(['true', 'false'])
-    .optional()
-    .transform((value) => value === 'true'),
+  hideApproved: optionalBooleanFlag,
 });
 
 /**

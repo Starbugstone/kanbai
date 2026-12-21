@@ -99,7 +99,7 @@ const updates = (wrapper: Wrapper) =>
   (wrapper.emitted<[TaskBody]>('updated') ?? []).map(([update]) => update.task.status);
 
 async function typeIn(testId: string, value: string) {
-  const field = inDialog<HTMLInputElement | HTMLTextAreaElement>(testId);
+  const field = inDialog<HTMLInputElement>(testId);
   if (field === null) throw new Error(`No ${testId} in the dialog.`);
   field.value = value;
   field.dispatchEvent(new Event('input'));
@@ -290,6 +290,27 @@ describe('TaskActions', () => {
       expect(wrapper.emitted<[TaskBody]>('updated')?.[0]?.[0].task.blocked).toBe(true);
     });
 
+    it('abandons with a one-line reason, confirmed on Enter', async () => {
+      const bodies: unknown[] = [];
+      const { wrapper } = mountActions(
+        { task: makeTask(), me: 'alice' },
+        { [`POST ${TASK_URL}/abandon`]: route(bodies, () => body({ status: 'abandoned' })) },
+      );
+
+      await wrapper.get('[data-testid="action-abandon"] button').trigger('click');
+      await flushPromises();
+      expect(inDialog<HTMLInputElement>('abandon-reason')?.type).toBe('text');
+      await typeIn('abandon-reason', 'Superseded by #14');
+      inDialog('abandon-reason')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+      await flushPromises();
+
+      expect(bodies).toEqual([{ reason: 'Superseded by #14' }]);
+      expect(dialog()).toBeNull();
+      expect(updates(wrapper)).toEqual(['abandoned']);
+    });
+
     it('keeps an Abandon refusal in its dialog, with its reason, and locks the actions meanwhile', async () => {
       const write = held();
       const bodies: unknown[] = [];
@@ -317,7 +338,7 @@ describe('TaskActions', () => {
 
       expect(bodies).toEqual([{ reason: 'Out of scope' }]);
       expect(dialog()?.textContent).toContain('The issue is closed.');
-      expect(inDialog<HTMLTextAreaElement>('abandon-reason')?.value).toBe('Out of scope');
+      expect(inDialog<HTMLInputElement>('abandon-reason')?.value).toBe('Out of scope');
       expect(wrapper.emitted('updated')).toBeUndefined();
     });
   });

@@ -1,4 +1,5 @@
-import { parseDecimal } from '../../decimal.js';
+import { parseDecimal } from '@kanbai/sprint-planning';
+import { repoKey } from '../repositories/repositories.js';
 
 /** A period during which a task was tracked: In progress, open, neither paused nor blocked. */
 export interface TrackedPeriod {
@@ -11,8 +12,8 @@ export interface TrackedPeriod {
 const HOUR_MS = 3_600_000;
 
 /** Working hours, local time, like the server (`WORKDAY_START_HOUR`, `WORKDAY_END_HOUR`). */
-export const WORKDAY_START_HOUR = 9;
-export const WORKDAY_END_HOUR = 17;
+const WORKDAY_START_HOUR = 9;
+const WORKDAY_END_HOUR = 17;
 
 /**
  * Milliseconds between `from` and `to` (epoch milliseconds) in working hours: Monday to Friday,
@@ -115,7 +116,7 @@ export function spreadWorkedHours(
   >();
   for (const task of tasks) {
     if (!(task.trackedHours > 0)) continue;
-    const key = `${task.repo.host}/${task.repo.path}`.toLowerCase() + `:${task.type ?? ''}`;
+    const key = repoKey(task.repo) + `:${task.type ?? ''}`;
     const group = groups.get(key) ?? {
       repo: task.repo,
       type: task.type,

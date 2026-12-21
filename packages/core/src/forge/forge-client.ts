@@ -72,8 +72,8 @@ export interface ForgeLabel {
 /** A comment (GitLab note) on an issue. System notes are never returned. */
 export interface ForgeComment {
   /**
-   * Opaque identifier, unique in the repository, to pass back to `updateComment`. Adapters may
-   * encode more than the forge id in it (GitLab needs the issue number to update a note).
+   * Opaque identifier, unique in the repository. Adapters may encode more than the forge id in it
+   * (GitLab: the issue number and the note id).
    */
   readonly id: string;
   /** Login of the author. */
@@ -382,12 +382,6 @@ export interface ForgeClient {
 
   /** Posts a comment on an issue, as the current user. */
   createComment(path: string, number: number, body: string): Promise<ForgeComment>;
-
-  /**
-   * Replaces the body of a comment, identified by the `id` `listComments` returned. Throws
-   * `ForgeNotFoundError` when there is no such comment.
-   */
-  updateComment(path: string, commentId: string, body: string): Promise<ForgeComment>;
 
   /**
    * Users who can be assigned to the repository's issues (GitHub assignees, GitLab project

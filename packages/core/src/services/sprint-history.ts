@@ -7,6 +7,7 @@
 import {
   inSprint,
   parseSprintComment,
+  isClosingComment,
   sprintName,
   type CorruptedSprintRecord,
   type SprintAddedRecord,
@@ -21,14 +22,6 @@ import type { RepoRef, StoryPoints } from '../domain/types.js';
 import type { ForgeComment, ForgeMilestone } from '../forge/forge-client.js';
 import { repoKey } from './common.js';
 import { sprintMilestoneTitle } from './sprint-model.js';
-
-const CLOSING_HEADER =
-  /^\s*\*\*KanbAI · Sprint [1-9]\d*(?: · [a-z0-9]+(?:-[a-z0-9]+)*)? · closing\*\*/;
-
-/** Whether the raw text of a corrupted sprint record is a closing comment. */
-export function isClosingHeader(raw: string): boolean {
-  return CLOSING_HEADER.test(raw);
-}
 
 /** What the sprint comments of a task say about one sprint. */
 export interface TaskSprintRecords extends SprintId {
@@ -85,9 +78,9 @@ function collected(id: SprintId): Collected {
 }
 
 function finish(found: Collected): TaskSprintRecords {
-  const startCorrupted = found.corrupted.some((record) => !isClosingHeader(record.raw));
+  const startCorrupted = found.corrupted.some((record) => !isClosingComment(record.raw));
   const closingCorrupted =
-    found.closing === null && found.corrupted.some((record) => isClosingHeader(record.raw));
+    found.closing === null && found.corrupted.some((record) => isClosingComment(record.raw));
   return {
     sprint: found.id.sprint,
     team: found.id.team,

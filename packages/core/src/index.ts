@@ -11,7 +11,6 @@ export {
   rulesTeams,
   type ParseRepoRulesResult,
   type RepoRules,
-  type StoryPointsPolicy,
   type TypeRule,
 } from './config/repo-rules.js';
 export * from './domain/index.js';

@@ -57,8 +57,13 @@ export function replacePlaceholder(text: string, placeholder: string, replacemen
   return `${text.slice(0, index)}${replacement}${text.slice(end)}`;
 }
 
+interface FileTransfer {
+  readonly types: readonly string[];
+  readonly files: Iterable<File>;
+}
+
 /** The files of a drop or a paste; none when it carries only text. */
-export function transferredFiles(transfer: DataTransfer | null): File[] {
+export function transferredFiles(transfer: Pick<FileTransfer, 'files'> | null): File[] {
   return transfer === null ? [] : [...transfer.files];
 }
 
@@ -68,7 +73,7 @@ export function transferredFiles(transfer: DataTransfer | null): File[] {
  * the textarea pastes it. A screenshot, "Copy image" in a browser or a file copied in the file
  * explorer has no such text, and its files are uploaded.
  */
-export function pastedFiles(clipboard: DataTransfer | null): File[] {
+export function pastedFiles(clipboard: FileTransfer | null): File[] {
   if (clipboard === null) return [];
   const types = [...clipboard.types];
   const copiedText =
