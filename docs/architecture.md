@@ -327,7 +327,7 @@ since (`content-changed`). It checks for stale labels before it writes the conte
 the labels. A later label failure can leave earlier writes in place.
 
 Facilitator commands (reveal, revote, skip, timer, decide) name their round and are refused
-with `round-changed` once the table has moved on.
+with `round-changed` once the table has moved on, and with `room-closed` while the room is closed.
 
 The default Docker mapping exposes poker over HTTP on the LAN. Use it only on a trusted network.
 For private work use an HTTPS reverse proxy, set `POKER_PUBLIC_URL` to its HTTPS origin and

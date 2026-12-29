@@ -89,7 +89,7 @@ function defaultSchedule(run: () => void, ms: number): () => void {
  *
  * The commands that act on a round (vote, timer, reveal, revote, next, decide) name the round
  * they were sent for, and are refused with `round-changed` once the table has moved on: a late
- * one must not act on the next round.
+ * one must not act on the next round. None acts on a closed room.
  */
 export class Room {
   private readonly players = new Map<string, Player>();
@@ -205,12 +205,7 @@ export class Room {
 
   /** Seats a player; `ai` for an agent, which explains each card it plays. */
   join(name: string, avatar?: string, ai = false): JoinResponse & { token: string } {
-    if (!this.isOpen) {
-      throw new RoomRefusal(
-        'room-closed',
-        'The room is not open: the facilitator has not opened it yet, or ended the session.',
-      );
-    }
+    this.checkOpen();
     if (this.players.size >= MAX_PLAYERS) {
       throw new RoomRefusal('room-full', 'The room is full.');
     }
@@ -481,9 +476,9 @@ export class Room {
    * before the write: once refused, nothing reaches the issue.
    */
   decisionTask(ref: string, round: number): TaskSummary {
+    this.checkRound(round);
     const task = this.task;
     if (task === null) throw new RoomRefusal('no-task', 'Pick a task before deciding.');
-    this.checkRound(round);
     if (ref !== task.ref) {
       throw new RoomRefusal('task-changed', 'The table has moved on to another task.');
     }
@@ -527,7 +522,17 @@ export class Room {
     this.emit({ type: 'details', details });
   }
 
+  private checkOpen(): void {
+    if (!this.isOpen) {
+      throw new RoomRefusal(
+        'room-closed',
+        'The room is not open: the facilitator has not opened it yet, or ended the session.',
+      );
+    }
+  }
+
   private checkRound(round: number): void {
+    this.checkOpen();
     if (round !== this.round) {
       throw new RoomRefusal(
         'round-changed',

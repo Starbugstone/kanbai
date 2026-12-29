@@ -852,6 +852,31 @@ describe('poker app', () => {
     }
   });
 
+  it('refuses the round commands of a closed room, so the next session starts clean', async () => {
+    const { room, host } = await setup();
+    room.close();
+    const closed = room.snapshot();
+
+    for (const path of [
+      '/api/host/reveal',
+      '/api/host/timer',
+      '/api/host/revote',
+      '/api/host/next',
+      '/api/host/decide',
+    ]) {
+      const refused = await host(path, { seconds: 30, ref: TASK.ref, points: 5 });
+      expect(refused.status).toBe(409);
+      expect((await errorOf(refused)).code).toBe('room-closed');
+    }
+    expect(room.snapshot()).toEqual(closed);
+
+    expect((await host('/api/host/open', { name: 'Next' })).status).toBe(204);
+    expect(room.snapshot()).toMatchObject({ open: true, phase: 'voting', timerEndsAt: null });
+    expect((await host('/api/host/timer', { seconds: 30 })).status).toBe(204);
+    expect((await host('/api/host/reveal')).status).toBe(204);
+    expect(room.snapshot().phase).toBe('revealed');
+  });
+
   it('answers a request too large or not JSON as the client error it is', async () => {
     const { app, join } = await setup();
     const cookie = await join('Ada');
