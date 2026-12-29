@@ -384,6 +384,52 @@ describe('Room', () => {
     tick(1);
     expect(last().phase).toBe('revealed');
   });
+
+  it('reveals without a voter who dropped, even when the timer fires before the clock says so', () => {
+    const due: (() => void)[] = [];
+    const room = new Room({
+      now: () => 0,
+      schedule: (run) => {
+        due.push(run);
+        return () => undefined;
+      },
+    });
+    room.open('Refinement');
+    const [ada, bob, cy] = [room.join('Ada'), room.join('Bob'), room.join('Cy')];
+    room.connect(ada.token);
+    room.connect(bob.token);
+    const drop = room.connect(cy.token);
+    const { round } = room.snapshot();
+    room.vote(ada.token, round, '3');
+    room.vote(bob.token, round, '5');
+
+    drop();
+    expect(room.snapshot().phase).toBe('voting');
+    for (const run of due) run();
+
+    expect(room.snapshot().phase).toBe('revealed');
+  });
+
+  it('gives a voter who drops twice the whole wait again', () => {
+    const { room, join, last, tick, round } = setup();
+    const ada = join('Ada');
+    const bob = join('Bob');
+    const cy = room.join('Cy').token;
+    const drop = room.connect(cy);
+    room.vote(ada, round(), '3');
+    room.vote(bob, round(), '5');
+
+    drop();
+    tick(1_000);
+    const dropAgain = room.connect(cy);
+    tick(1_000);
+    dropAgain();
+    tick(4_999);
+    expect(last().phase).toBe('voting');
+    tick(1);
+    expect(last().phase).toBe('revealed');
+  });
+
   it('keeps new votes when an older write completes during a revote', () => {
     const { room, join, last, round } = setup();
     const ada = join('Ada');

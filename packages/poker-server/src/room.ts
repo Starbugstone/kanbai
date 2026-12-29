@@ -67,7 +67,8 @@ interface Player {
   hits: number;
   connections: number;
   lastSeen: number;
-  graceUntil: number;
+  /** Stops the wait for a voter who dropped; null when the round is not waiting for them. */
+  cancelGrace: (() => void) | null;
   sent: number[];
 }
 
@@ -230,7 +231,7 @@ export class Room {
       connections: 0,
       lastSeen: this.now(),
       sent: [],
-      graceUntil: 0,
+      cancelGrace: null,
     });
     this.changed();
     return { token, playerId: id };
@@ -263,7 +264,8 @@ export class Room {
     const player = this.players.get(token);
     if (player === undefined) return () => undefined;
     player.connections++;
-    player.graceUntil = 0;
+    player.cancelGrace?.();
+    player.cancelGrace = null;
     player.lastSeen = this.now();
     if (player.connections === 1) this.changed(player.id);
     let connected = true;
@@ -273,9 +275,11 @@ export class Room {
       player.connections--;
       player.lastSeen = this.now();
       if (player.connections === 0 && this.players.get(token) === player) {
-        player.graceUntil = this.now() + this.disconnectGraceMs;
+        player.cancelGrace = this.schedule(() => {
+          player.cancelGrace = null;
+          this.revealIfEveryoneVoted();
+        }, this.disconnectGraceMs);
         this.changed(player.id);
-        this.schedule(() => this.revealIfEveryoneVoted(), this.disconnectGraceMs);
       }
     };
   }
@@ -573,9 +577,8 @@ export class Room {
 
   private revealIfEveryoneVoted(): void {
     if (!this.autoReveal || this.phase === 'revealed') return;
-    const now = this.now();
     const players = [...this.players.values()];
-    if (players.some((p) => !p.spectator && p.card === null && p.graceUntil > now)) return;
+    if (players.some((p) => !p.spectator && p.card === null && p.cancelGrace !== null)) return;
     const voters = players.filter((player) => !player.spectator && present(player));
     if (voters.length >= 2 && voters.every((player) => player.card !== null)) this.revealCards();
   }
